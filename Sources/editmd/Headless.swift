@@ -7,12 +7,14 @@ import WebKit
 ///     editmd --normalize FILE         print FILE re-serialized from the editor
 ///     editmd --snapshot FILE OUT.png [--dark] [--width N]
 ///                                     render FILE as the window would show it
+///     editmd --selftest FILE          edit and save FILE through the app (see SelfTest)
 @MainActor
 final class Headless: NSObject, NSApplicationDelegate {
     enum Task {
         case roundtrip(URL)
         case normalize(URL)
         case snapshot(URL, out: URL, dark: Bool, width: CGFloat)
+        case selftest(URL)
 
         init?(_ arguments: [String]) {
             switch arguments.first {
@@ -20,6 +22,8 @@ final class Headless: NSObject, NSApplicationDelegate {
                 self = .roundtrip(URL(filePath: arguments[1]))
             case "--normalize" where arguments.count == 2:
                 self = .normalize(URL(filePath: arguments[1]))
+            case "--selftest" where arguments.count == 2:
+                self = .selftest(URL(filePath: arguments[1]))
             case "--snapshot" where arguments.count >= 3:
                 let rest = arguments.dropFirst(3)
                 let width = rest.firstIndex(of: "--width").flatMap { rest.index(after: $0) < rest.endIndex ? Double(rest[rest.index(after: $0)]) : nil }
@@ -36,7 +40,7 @@ final class Headless: NSObject, NSApplicationDelegate {
 
         var input: URL {
             switch self {
-            case .roundtrip(let url), .normalize(let url), .snapshot(let url, _, _, _): url
+            case .roundtrip(let url), .normalize(let url), .snapshot(let url, _, _, _), .selftest(let url): url
             }
         }
     }
@@ -69,6 +73,11 @@ final class Headless: NSObject, NSApplicationDelegate {
     }
 
     private func perform() async throws {
+        if case .selftest(let url) = task {
+            var test = SelfTest(url: url)
+            if try await !test.run() { exit(1) }
+            return
+        }
         let text = try String(contentsOf: task.input, encoding: .utf8)
         let directory = task.input.deletingLastPathComponent()
         let width: CGFloat
@@ -98,6 +107,8 @@ final class Headless: NSObject, NSApplicationDelegate {
             print(try await bridge.serialize(), terminator: "")
         case .snapshot(_, let out, _, _):
             try await snapshot(to: out, width: width)
+        case .selftest:
+            break  // handled above
         }
     }
 
