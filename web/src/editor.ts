@@ -122,6 +122,8 @@ export class MarkdownEditor {
   private frontmatter = "";
   private crlf = false;
   private sourceMode = false;
+  /** The rich editor being set up, which merges have to wait for. */
+  private mounting: Promise<void> = Promise.resolve();
 
   private readonly frontmatterEl: HTMLElement;
   private readonly richEl: HTMLElement;
@@ -160,7 +162,7 @@ export class MarkdownEditor {
     if (this.sourceMode) {
       this.sourceEl.value = text;
     } else {
-      await this.mountRich(text);
+      await this.mount(text);
     }
     this.report();
   }
@@ -170,7 +172,8 @@ export class MarkdownEditor {
    * merged into the document, keeping any unsaved edits, and `text` becomes
    * the clean baseline.
    */
-  merge(text: string): void {
+  async merge(text: string): Promise<void> {
+    await this.mounting;
     if (text === this.baseline.text) return;
     if (this.sourceMode) {
       const merged = mergeText(this.baseline.text, this.sourceEl.value, text, this.sourceEl.selectionStart);
@@ -245,7 +248,7 @@ export class MarkdownEditor {
       this.sourceMode = false;
       this.sourceEl.hidden = true;
       this.richEl.hidden = false;
-      await this.mountRich(text);
+      await this.mount(text);
     } else {
       const text = this.isDirty() ? this.richMarkdown() : this.baseline.text;
       this.sourceMode = true;
@@ -352,6 +355,11 @@ export class MarkdownEditor {
       view.dispatch(view.state.tr.setNodeAttribute(pos, "checked", !node.attrs.checked));
       return true;
     }) ?? false;
+  }
+
+  private mount(text: string): Promise<void> {
+    this.mounting = this.mountRich(text);
+    return this.mounting;
   }
 
   /**

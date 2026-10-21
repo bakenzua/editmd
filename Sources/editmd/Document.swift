@@ -68,7 +68,8 @@ final class Document: NSDocument {
 
     /// Every save (autosave, Save, Save As, Save To, saving on close) comes
     /// through here. Merge in anything newer on disk, pull the markdown out of
-    /// the page, then let NSDocument write it through `data(ofType:)`.
+    /// the page, then let NSDocument write it through `data(ofType:)`. If the
+    /// file changes in between, the write refuses, and the save starts over.
     override func save(
         to url: URL,
         ofType typeName: String,
@@ -82,27 +83,61 @@ final class Document: NSDocument {
         let tracked = saveOperation != .saveToOperation
         if tracked { send(.saveStarted) }
         Task { @MainActor in
-            let markdown: String
-            do {
-                if url == fileURL { try await mergeFromDisk() }
-                markdown = try await editor.bridge.markdown()
-            } catch {
-                if tracked { send(.saveFinished(error: error.localizedDescription)) }
-                completionHandler(error)
-                return
+            var error: (any Error)?
+            for _ in 1...3 {
+                error = await saveOnce(editor, to: url, ofType: typeName, for: saveOperation, markSaved: tracked)
+                if !(error is ChangedOnDisk) { break }
             }
-            let previous = file
-            file.text = markdown
-            super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
-                if error != nil {
-                    file = previous
-                } else if tracked {
-                    editor.bridge.markSaved(markdown)
-                }
-                if tracked { send(.saveFinished(error: error?.localizedDescription)) }
-                completionHandler(error)
-            }
+            if tracked { send(.saveFinished(error: error?.localizedDescription)) }
+            completionHandler(error)
         }
+    }
+
+    private func saveOnce(
+        _ editor: EditorWindowController,
+        to url: URL,
+        ofType typeName: String,
+        for saveOperation: NSDocument.SaveOperationType,
+        markSaved: Bool
+    ) async -> (any Error)? {
+        let inPlace = url == fileURL
+        let markdown: String
+        do {
+            if inPlace { try await mergeFromDisk() }
+            markdown = try await editor.bridge.markdown()
+        } catch {
+            return error
+        }
+        let previous = file
+        file.text = markdown
+        expectedOnDisk = inPlace ? previous : nil
+        let error = await withCheckedContinuation { continuation in
+            super.save(to: url, ofType: typeName, for: saveOperation) { continuation.resume(returning: $0) }
+        }
+        expectedOnDisk = nil
+        if error != nil {
+            file = previous
+        } else if markSaved {
+            editor.bridge.markSaved(markdown)
+        }
+        return error
+    }
+
+    /// What the file held when the save in progress took its markdown.
+    private var expectedOnDisk: TextFile?
+
+    private struct ChangedOnDisk: LocalizedError {
+        var errorDescription: String? { "The file kept changing on disk while saving." }
+    }
+
+    /// Runs inside NSDocument's coordinated write, just before the file is
+    /// replaced: the last moment to notice that someone else wrote to it.
+    override func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, originalContentsURL: URL?) throws {
+        if let expected = expectedOnDisk, let originalContentsURL,
+           let data = try? Data(contentsOf: originalContentsURL), TextFile(data: data) != expected {
+            throw ChangedOnDisk()
+        }
+        try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalContentsURL)
     }
 
     /// Cmd-S saves in place without NSDocument's checks for changes on disk:
@@ -193,9 +228,12 @@ final class Document: NSDocument {
         saveLabel = decision.label
         wakeTimer?.invalidate()
         wakeTimer = decision.wake.map { at in
-            Timer.scheduledTimer(withTimeInterval: max(at - now, 0), repeats: false) { [weak self] _ in
+            let timer = Timer(timeInterval: max(at - now, 0), repeats: false) { [weak self] _ in
                 MainActor.assumeIsolated { self?.send(.tick) }
             }
+            // Common modes, so saving carries on during menu tracking and resizing.
+            RunLoop.main.add(timer, forMode: .common)
+            return timer
         }
         if decision.checkDisk {
             Task { @MainActor in

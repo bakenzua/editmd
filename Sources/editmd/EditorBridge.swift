@@ -65,7 +65,7 @@ final class EditorBridge: NSObject {
     func merge(_ text: String) async throws {
         // Before the page is up there are no edits to keep: just show `text`.
         guard ready else { return load(text, directory: lastLoad?.directory) }
-        _ = try await webView.callAsyncJavaScript("editmd.merge(text)", arguments: ["text": text], contentWorld: .page)
+        _ = try await webView.callAsyncJavaScript("await editmd.merge(text)", arguments: ["text": text], contentWorld: .page)
         lastLoad = lastLoad.map { (text, $0.directory) }
     }
 

@@ -33,7 +33,7 @@ describe("merging changes from disk", () => {
   test("a clean document takes the new text byte for byte", async () => {
     const { ed } = await make("# Title\n\nBody.\n");
     const next = "# Title\n\nBody,  *edited*  elsewhere.\n\n* star\n";
-    ed.merge(next);
+    await ed.merge(next);
     expect(ed.isDirty()).toBe(false);
     expect(ed.getMarkdown()).toBe(next);
   });
@@ -41,7 +41,7 @@ describe("merging changes from disk", () => {
   test("unsaved edits survive, and the other side's edits arrive", async () => {
     const { ed, type, markdown } = await make("# Title\n\nFirst.\n\nSecond.\n");
     type("My ", 1);
-    ed.merge("# Title\n\nFirst.\n\nSecond, by the agent.\n");
+    await ed.merge("# Title\n\nFirst.\n\nSecond, by the agent.\n");
     expect(markdown()).toBe("# My Title\n\nFirst.\n\nSecond, by the agent.\n");
     expect(ed.isDirty()).toBe(true);
   });
@@ -50,7 +50,7 @@ describe("merging changes from disk", () => {
     const { ed, view, type, markdown } = await make("one\n\ntwo\n\nthree\n");
     const at = view().state.doc.content.size - 1;
     type(" more", at);
-    ed.merge("zero\n\none\n\ntwo\n\nthree\n");
+    await ed.merge("zero\n\none\n\ntwo\n\nthree\n");
     expect(markdown()).toBe("zero\n\none\n\ntwo\n\nthree more\n");
   });
 
@@ -60,7 +60,7 @@ describe("merging changes from disk", () => {
     const inTwo = v.state.doc.content.size - 2;
     v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, inTwo)));
     const before = v.state.doc.textBetween(inTwo - 2, inTwo);
-    ed.merge("zero zero zero\n\none\n\ntwo\n");
+    await ed.merge("zero zero zero\n\none\n\ntwo\n");
     const sel = view().state.selection.from;
     expect(view().state.doc.textBetween(sel - 2, sel)).toBe(before);
   });
@@ -68,7 +68,7 @@ describe("merging changes from disk", () => {
   test("undo only undoes the user's own edits", async () => {
     const { ed, type, markdown } = await make("one\n\ntwo\n");
     type("my ", 1);
-    ed.merge("one\n\ntwo, theirs\n");
+    await ed.merge("one\n\ntwo, theirs\n");
     while (ed.run("undo"));
     expect(markdown()).toBe("one\n\ntwo, theirs\n");
     expect(ed.isDirty()).toBe(false);
@@ -77,7 +77,7 @@ describe("merging changes from disk", () => {
   test("edits to the same paragraph keep everything the user typed", async () => {
     const { ed, type, markdown } = await make("alpha beta gamma\n");
     type("X", 7);
-    ed.merge("alpha delta gamma\n");
+    await ed.merge("alpha delta gamma\n");
     expect(markdown()).toContain("X");
     expect(markdown()).toContain("delta");
   });
@@ -87,7 +87,7 @@ describe("merging changes from disk", () => {
     const { ed, markdown, view } = await make(base);
     const v = view();
     v.dispatch(v.state.tr.insertText("my ", 3));
-    ed.merge(base.replace("| 1 | 2 |", "| 1 | 3 |").replace("2. two", "2. two\n3. three"));
+    await ed.merge(base.replace("| 1 | 2 |", "| 1 | 3 |").replace("2. two", "2. two\n3. three"));
     expect(markdown()).toBe("- [ ] my task\n- [x] done\n\n| a | b |\n| - | - |\n| 1 | 3 |\n\n1. one\n2. two\n3. three\n");
   });
 
@@ -97,7 +97,7 @@ describe("merging changes from disk", () => {
     const fm = root.querySelector("pre.frontmatter") as HTMLElement;
     fm.textContent = "---\ntitle: Mine\ntags: [x]\n---\n";
     fm.dispatchEvent(new Event("input"));
-    ed.merge(base.replace("tags: [x]", "tags: [x, y]"));
+    await ed.merge(base.replace("tags: [x]", "tags: [x, y]"));
     expect(markdown()).toBe("---\ntitle: Mine\ntags: [x, y]\n---\n\nBody.\n");
   });
 
@@ -108,12 +108,12 @@ describe("merging changes from disk", () => {
     ta.value = "one\n\ntwo!\n";
     ta.setSelectionRange(9, 9);
     ta.dispatchEvent(new Event("input"));
-    ed.merge("zero\n\none\n\ntwo\n");
+    await ed.merge("zero\n\none\n\ntwo\n");
     expect(ta.value).toBe("zero\n\none\n\ntwo!\n");
     expect(ta.selectionStart).toBe(15);
     expect(ed.isDirty()).toBe(true);
     expect(await ed.toggleSource()).toBe(false);
-    ed.merge("zero\n\none\n\ntwo\n\nthree\n");
+    await ed.merge("zero\n\none\n\ntwo\n\nthree\n");
     expect(ed.getMarkdown()).toBe("zero\n\none\n\ntwo!\n\nthree\n");
   });
 
@@ -125,7 +125,7 @@ describe("merging changes from disk", () => {
     ed.markSaved(saved);
     expect(ed.isDirty()).toBe(true);
     // The agent edits the file as saved, which lacks B; B must not be taken as deleted.
-    ed.merge(saved.replace("three", "three, theirs"));
+    await ed.merge(saved.replace("three", "three, theirs"));
     expect(markdown()).toBe("BAone\n\ntwo\n\nthree, theirs\n");
   });
 });
@@ -201,7 +201,7 @@ async function runModel(initial: string[], steps: Step[]) {
       const start = removed.length ? editor.indexOf(removed[0]!) : before ? editor.indexOf(before) + 1 : after ? editor.indexOf(after) : 0;
       editor = [...editor.slice(0, start), ...added, ...editor.slice(start + removed.length)];
       disk = [...disk.slice(0, at), ...added, ...disk.slice(end)];
-      ed.merge(render(disk));
+      await ed.merge(render(disk));
     }
     expect(markdown()).toBe(render(editor));
     expect(ed.isDirty()).toBe(render(editor) !== render(disk));
@@ -261,7 +261,7 @@ describe("model: edits inside lists and tables", () => {
         if (kind === "insert") agentItems.splice(theirs, 0, "new");
         if (kind === "delete") agentItems.splice(theirs, 1);
         if (kind === "row") agentCells[j % cells.length] = "changed";
-        ed.merge(docOf(agentItems, agentCells));
+        await ed.merge(docOf(agentItems, agentCells));
 
         const both = agentItems.map((w) => (w === items[mine] ? "my" + w : w));
         const expected = await make(docOf(both, agentCells));
@@ -269,5 +269,17 @@ describe("model: edits inside lists and tables", () => {
       }),
       { numRuns: 120 },
     );
+  });
+});
+
+describe("timing", () => {
+  test("a merge that arrives while the editor is mounting waits for it", async () => {
+    const root = document.createElement("div");
+    const ed = new MarkdownEditor(root, { changed() {}, openLink() {} });
+    const loading = ed.load("one\n");
+    const merging = ed.merge("one\n\ntwo\n");
+    await Promise.all([loading, merging]);
+    expect(ed.getMarkdown()).toBe("one\n\ntwo\n");
+    expect(ed.isDirty()).toBe(false);
   });
 });
