@@ -11,7 +11,7 @@ import { settled } from "./diagrams";
 
 type Message =
   | { type: "ready" }
-  | { type: "dirty"; dirty: boolean }
+  | { type: "changed"; dirty: boolean }
   | { type: "openLink"; href: string };
 
 declare global {
@@ -25,7 +25,7 @@ const post = (message: Message) => window.webkit?.messageHandlers?.editmd?.postM
 
 const root = document.getElementById("editor")!;
 const editor = new MarkdownEditor(root, {
-  dirty: (dirty) => post({ type: "dirty", dirty }),
+  changed: (dirty) => post({ type: "changed", dirty }),
   openLink(href) {
     if (href.startsWith("#")) {
       document.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: "smooth" });
@@ -64,6 +64,8 @@ const api = {
     editor.focus();
   },
   setBase,
+  /** The file changed on disk; fold its new text into the document. */
+  merge: (text: string) => editor.merge(text),
   getMarkdown: () => editor.getMarkdown(),
   serialize: () => editor.serialize(),
   collapseSelection: () => editor.collapseSelection(),

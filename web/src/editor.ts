@@ -1,9 +1,13 @@
 // The WYSIWYG editor that runs inside each document window's WKWebView.
 //
 // The Swift side owns the file; this module owns the rich-text view of it.
-// The contract is small: Swift hands over markdown with `load`, asks for it
-// back with `getMarkdown` when saving, and listens for `dirty` messages so the
-// window's edited state follows the document (including undo back to clean).
+// Swift hands over markdown with `load`, asks for it back with `getMarkdown`
+// when saving, passes on changes other programs make to the file with
+// `merge`, and listens for `changed` so the window's edited state follows the
+// document (including undo back to clean).
+//
+// The rich document lives in a Yjs CRDT bound to ProseMirror. The deciding is
+// done by `sync.ts`; this class holds the live state and applies results.
 
 import {
   Editor,
@@ -15,6 +19,7 @@ import {
   serializerCtx,
   remarkStringifyOptionsCtx,
   commandsCtx,
+  prosePluginsCtx,
 } from "@milkdown/kit/core";
 import {
   commonmark,
@@ -36,38 +41,31 @@ import {
   gfm,
   toggleStrikethroughCommand,
   insertTableCommand,
+  tableCellSchema,
+  tableHeaderSchema,
 } from "@milkdown/kit/preset/gfm";
-import { history, undoCommand, redoCommand } from "@milkdown/kit/plugin/history";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { cursor } from "@milkdown/kit/plugin/cursor";
 import { indent } from "@milkdown/kit/plugin/indent";
 import { trailing } from "@milkdown/kit/plugin/trailing";
 import { $prose } from "@milkdown/kit/utils";
+import { keymap } from "@milkdown/kit/prose/keymap";
+import { Plugin, TextSelection, type Command } from "@milkdown/kit/prose/state";
+import type { Node as ProseNode } from "@milkdown/kit/prose/model";
+import * as Y from "yjs";
+import { ySyncPlugin, ySyncPluginKey, yUndoPlugin, undoCommand, redoCommand } from "y-prosemirror";
 import { diagrams } from "./diagrams";
-import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
-import { Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
+import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
+import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
+
+export { splitFrontmatter } from "./doc";
 
 export type Host = {
-  /** Called whenever the document's dirty state may have changed. */
-  dirty(dirty: boolean): void;
+  /** Called after every change to the content, with whether it is now unsaved. */
+  changed(dirty: boolean): void;
   /** Called when the user asks to open a link (Cmd-click). */
   openLink(href: string): void;
 };
-
-const FRONTMATTER = /^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
-
-/** Split a leading YAML front matter block off the markdown body. */
-export function splitFrontmatter(text: string): { frontmatter: string; body: string } {
-  const match = FRONTMATTER.exec(text);
-  if (!match) return { frontmatter: "", body: text };
-  return { frontmatter: match[0], body: text.slice(match[0].length) };
-}
-
-function joinFrontmatter(frontmatter: string, body: string): string {
-  if (!frontmatter) return body;
-  const fm = frontmatter.endsWith("\n") ? frontmatter : frontmatter + "\n";
-  return body.trim() === "" ? fm : fm + "\n" + body.replace(/^\n+/, "");
-}
 
 const stringifyOptions = {
   bullet: "-",
@@ -96,13 +94,20 @@ const commands = {
   paragraph: turnIntoTextCommand,
   indent: sinkListItemCommand,
   outdent: liftListItemCommand,
-  undo: undoCommand,
-  redo: redoCommand,
 } as const;
 
-export type CommandName = keyof typeof commands | "heading" | "link";
+const history: Record<"undo" | "redo", Command> = { undo: undoCommand, redo: redoCommand };
 
-type Baseline = { text: string; doc: ProseNode | null; frontmatter: string };
+export type CommandName = keyof typeof commands | keyof typeof history | "heading" | "link";
+
+/** The Yjs transaction origin for changes read from the file. */
+const DISK = "disk";
+
+/**
+ * Content as it is, or was, on disk. `doc` and `state` describe the body in
+ * the rich editor; both are null in source mode, which only needs `text`.
+ */
+type Baseline = { text: string; frontmatter: string; doc: ProseNode | null; state: State | null };
 
 /**
  * One editor surface: a front matter box, the rich editor, and a raw
@@ -110,10 +115,12 @@ type Baseline = { text: string; doc: ProseNode | null; frontmatter: string };
  */
 export class MarkdownEditor {
   private editor: Editor | null = null;
-  private baseline: Baseline = { text: "", doc: null, frontmatter: "" };
+  private ydoc: Y.Doc | null = null;
+  private baseline: Baseline = { text: "", frontmatter: "", doc: null, state: null };
+  /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
+  private pendingSave: Baseline | null = null;
   private frontmatter = "";
   private crlf = false;
-  private lastDirty: boolean | null = null;
   private sourceMode = false;
 
   private readonly frontmatterEl: HTMLElement;
@@ -129,7 +136,7 @@ export class MarkdownEditor {
     this.frontmatterEl.hidden = true;
     this.frontmatterEl.addEventListener("input", () => {
       this.frontmatter = this.frontmatterEl.textContent ?? "";
-      this.reportDirty();
+      this.report();
     });
 
     this.richEl = doc.createElement("div");
@@ -139,7 +146,7 @@ export class MarkdownEditor {
     this.sourceEl.className = "source";
     this.sourceEl.spellcheck = false;
     this.sourceEl.hidden = true;
-    this.sourceEl.addEventListener("input", () => this.reportDirty());
+    this.sourceEl.addEventListener("input", () => this.report());
 
     root.append(this.frontmatterEl, this.richEl, this.sourceEl);
     this.richEl.addEventListener("click", (event) => this.onClick(event));
@@ -148,31 +155,61 @@ export class MarkdownEditor {
   /** Replace the whole document. The loaded text becomes the clean baseline. */
   async load(text: string): Promise<void> {
     this.crlf = text.includes("\r\n");
-    this.baseline = { text, doc: null, frontmatter: "" };
+    this.baseline = { text, frontmatter: "", doc: null, state: null };
+    this.pendingSave = null;
     if (this.sourceMode) {
       this.sourceEl.value = text;
     } else {
       await this.mountRich(text);
     }
-    this.reportDirty(true);
+    this.report();
   }
 
-  /** The document as markdown. Returns the original text if nothing changed. */
+  /**
+   * The file now holds `text`, written by someone else. Their changes are
+   * merged into the document, keeping any unsaved edits, and `text` becomes
+   * the clean baseline.
+   */
+  merge(text: string): void {
+    if (text === this.baseline.text) return;
+    if (this.sourceMode) {
+      const merged = mergeText(this.baseline.text, this.sourceEl.value, text, this.sourceEl.selectionStart);
+      this.baseline = { text, frontmatter: "", doc: null, state: null };
+      this.crlf = text.includes("\r\n");
+      if (merged.text !== this.sourceEl.value) {
+        this.sourceEl.value = merged.text;
+        this.sourceEl.setSelectionRange(merged.cursor, merged.cursor);
+      }
+    } else {
+      const { frontmatter, body } = splitFrontmatter(text);
+      const doc = this.parse(body);
+      const state = editTowards(this.baseline.state!, doc, DISK_CLIENT);
+      const mergedFrontmatter = mergeText(this.baseline.frontmatter, this.frontmatter, frontmatter).text;
+      this.baseline = { text, frontmatter, doc, state };
+      this.crlf = text.includes("\r\n");
+      Y.applyUpdate(this.ydoc!, state, DISK);
+      this.setFrontmatter(mergedFrontmatter);
+    }
+    this.report();
+  }
+
+  /**
+   * The document as markdown. Returns the original text if nothing changed.
+   * Pass the result to `markSaved` once it is on disk.
+   */
   getMarkdown(): string {
-    if (!this.isDirty()) return this.baseline.text;
-    let text = this.sourceMode ? this.sourceEl.value : this.richMarkdown();
-    if (this.crlf) text = text.replace(/\r?\n/g, "\r\n");
-    return text;
+    this.pendingSave = this.isDirty() ? this.capture() : this.baseline;
+    return this.pendingSave.text;
   }
 
-  /** Make the current content the clean baseline (after a successful save). */
+  /**
+   * `text`, from `getMarkdown`, is now on disk, so the content it was taken
+   * from is the clean baseline. Edits made since then stay unsaved.
+   */
   markSaved(text: string): void {
-    this.baseline = {
-      text,
-      doc: this.sourceMode ? null : this.currentDoc(),
-      frontmatter: this.frontmatter,
-    };
-    this.reportDirty(true);
+    this.baseline = this.pendingSave?.text === text ? this.pendingSave : { ...this.capture(), text };
+    this.pendingSave = null;
+    this.report();
   }
 
   /** Serialize the current content, even if it is unchanged. */
@@ -213,21 +250,26 @@ export class MarkdownEditor {
       const text = this.isDirty() ? this.richMarkdown() : this.baseline.text;
       this.sourceMode = true;
       this.destroyRich();
+      this.baseline = { ...this.baseline, doc: null, state: null };
       this.frontmatterEl.hidden = true;
       this.richEl.hidden = true;
       this.sourceEl.hidden = false;
       this.sourceEl.value = text;
       this.sourceEl.setSelectionRange(0, 0);
     }
-    this.reportDirty(true);
+    this.report();
     this.focus();
     return this.sourceMode;
   }
 
-  /** Run a formatting command against the current selection. */
+  /** Run a formatting or history command against the current selection. */
   run(name: CommandName, arg?: unknown): boolean {
     if (this.sourceMode || !this.editor) return false;
     return this.editor.action((ctx) => {
+      if (name === "undo" || name === "redo") {
+        const view = ctx.get(editorViewCtx);
+        return history[name](view.state, view.dispatch) ?? false;
+      }
       const cmds = ctx.get(commandsCtx);
       if (name === "heading") return cmds.call(wrapInHeadingCommand.key, Number(arg) || 1);
       if (name === "link") return this.toggleLink(ctx, typeof arg === "string" ? arg : "");
@@ -312,20 +354,24 @@ export class MarkdownEditor {
     }) ?? false;
   }
 
+  /**
+   * Show `text` in a new rich editor. The body lives in a Yjs document whose
+   * history starts at the baseline, so that later merges have a common
+   * ancestor; any difference between `text` and the baseline is replayed on
+   * top as the user's own (unsaved) edits.
+   */
   private async mountRich(text: string): Promise<void> {
     this.destroyRich();
     const { frontmatter, body } = splitFrontmatter(text);
-    this.frontmatter = frontmatter;
-    this.frontmatterEl.textContent = frontmatter;
-    this.frontmatterEl.hidden = frontmatter === "";
+    this.setFrontmatter(frontmatter);
 
     const self = this;
-    const dirtyTracker = $prose(
+    const changeReporter = $prose(
       () =>
         new Plugin({
           view: () => ({
             update(view, prev) {
-              if (view.state.doc !== prev.doc) self.reportDirty();
+              if (view.state.doc !== prev.doc) self.report();
             },
           }),
         }),
@@ -336,6 +382,14 @@ export class MarkdownEditor {
         ctx.set(rootCtx, this.richEl);
         ctx.set(defaultValueCtx, body);
         ctx.update(remarkStringifyOptionsCtx, (prev) => ({ ...prev, ...stringifyOptions }));
+        // A column without alignment parses as null. Yjs stores no attribute
+        // for null, so the default has to be null too or it comes back "left".
+        for (const schema of [tableCellSchema, tableHeaderSchema]) {
+          ctx.update(schema.key, (prev) => (ctx) => {
+            const spec = prev(ctx);
+            return { ...spec, attrs: { ...spec.attrs, alignment: { ...spec.attrs?.alignment, default: null } } };
+          });
+        }
         ctx.update(editorViewOptionsCtx, (prev) => ({
           ...prev,
           attributes: { class: "markdown-body", spellcheck: "true" },
@@ -343,23 +397,53 @@ export class MarkdownEditor {
       })
       .use(commonmark)
       .use(gfm)
-      .use(history)
       .use(clipboard)
       .use(cursor)
       .use(indent)
       .use(trailing)
       .use(diagrams)
-      .use(dirtyTracker)
+      .use(changeReporter)
       .create();
     this.editor = editor;
 
-    // The baseline doc is the clean text as parsed by *this* editor's schema,
-    // so that toggling modes and undoing back still compare equal.
+    // The baseline parsed by *this* editor's schema, so that toggling modes
+    // and undoing back still compare equal.
     const clean = splitFrontmatter(this.baseline.text);
-    this.baseline.frontmatter = clean.frontmatter;
-    this.baseline.doc = editor.action((ctx) => {
-      const parsed = ctx.get(parserCtx)(clean.body);
-      return typeof parsed === "string" ? null : parsed;
+    const baseDoc = this.parse(clean.body);
+    this.baseline = { ...this.baseline, frontmatter: clean.frontmatter, doc: baseDoc };
+
+    editor.action((ctx) => {
+      const view = ctx.get(editorViewCtx);
+      const base = stateOf(baseDoc);
+      const ydoc = new Y.Doc();
+      Y.applyUpdate(ydoc, base, DISK);
+      if (body !== clean.body) syncFragment(ydoc, view.state.doc);
+      const plugins = [
+        ySyncPlugin(ydoc.getXmlFragment(FRAGMENT)),
+        yUndoPlugin(),
+        keymap({ "Mod-z": undoCommand, "Mod-y": redoCommand, "Shift-Mod-z": redoCommand }),
+      ];
+      // First, so ySync writes each edit to Yjs before plugins that react to
+      // it (heading ids) dispatch their own changes, which are kept out of
+      // undo history and would take the edit with them.
+      ctx.update(prosePluginsCtx, (prev) => [...plugins, ...prev]);
+      view.updateState(view.state.reconfigure({ plugins: ctx.get(prosePluginsCtx) }));
+
+      // When Yjs changes the document (a merge, undo, or the first render),
+      // ySync redraws it while ignoring ProseMirror changes, so what the
+      // editor's own plugins add in response (a trailing paragraph, heading
+      // ids) is not written back. Left pending, it would go out with the
+      // next edit, and one sync that touches both ends of the document makes
+      // y-prosemirror rewrite every block in between, dropping concurrent
+      // edits to them. So write it back straight away, outside undo history.
+      const flush = () => view.dispatch(view.state.tr.setMeta("addToHistory", false));
+      ydoc.on("afterTransaction", (transaction) => {
+        if (transaction.origin !== ySyncPluginKey) flush();
+      });
+      flush();
+
+      this.baseline.state = base;
+      this.ydoc = ydoc;
     });
   }
 
@@ -367,7 +451,36 @@ export class MarkdownEditor {
     if (!this.editor) return;
     void this.editor.destroy();
     this.editor = null;
+    this.ydoc?.destroy();
+    this.ydoc = null;
     this.richEl.replaceChildren();
+  }
+
+  private parse(markdown: string): ProseNode {
+    return this.editor!.action((ctx) => {
+      const parsed = ctx.get(parserCtx)(markdown);
+      if (typeof parsed === "string") throw new Error(parsed);
+      return parsed;
+    });
+  }
+
+  private setFrontmatter(frontmatter: string): void {
+    this.frontmatter = frontmatter;
+    if (this.frontmatterEl.textContent !== frontmatter) this.frontmatterEl.textContent = frontmatter;
+    this.frontmatterEl.hidden = frontmatter === "";
+  }
+
+  /** The current content as a baseline, as if it were saved now. */
+  private capture(): Baseline {
+    let text = this.serialize();
+    if (this.crlf) text = text.replace(/\r?\n/g, "\r\n");
+    if (this.sourceMode) return { text, frontmatter: "", doc: null, state: null };
+    return {
+      text,
+      frontmatter: this.frontmatter,
+      doc: this.currentDoc(),
+      state: this.ydoc ? Y.encodeStateAsUpdate(this.ydoc) : null,
+    };
   }
 
   private currentDoc(): ProseNode | null {
@@ -381,42 +494,9 @@ export class MarkdownEditor {
     return joinFrontmatter(this.frontmatter, body);
   }
 
-  private reportDirty(force = false): void {
-    const dirty = this.isDirty();
-    if (!force && dirty === this.lastDirty) return;
-    this.lastDirty = dirty;
-    this.host.dirty(dirty);
+  private report(): void {
+    this.host.changed(this.isDirty());
   }
-}
-
-/**
- * Document equality for dirty tracking. Ignores what the editor derives on its
- * own: generated heading ids, and the empty paragraph the trailing plugin
- * appends after a final table or code block.
- */
-function sameContent(a: ProseNode, b: ProseNode): boolean {
-  const children = (n: ProseNode) => {
-    const nodes: ProseNode[] = [];
-    n.forEach((child) => nodes.push(child));
-    const last = nodes.at(-1);
-    if (nodes.length > 1 && last?.type.name === "paragraph" && last.content.size === 0) nodes.pop();
-    return nodes;
-  };
-  const xs = children(a);
-  const ys = children(b);
-  return xs.length === ys.length && xs.every((child, i) => sameNode(child, ys[i]!));
-}
-
-function sameNode(a: ProseNode, b: ProseNode): boolean {
-  if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks)) return false;
-  if (a.isText) return a.text === b.text;
-  const { id: _a, ...attrsA } = a.attrs;
-  const { id: _b, ...attrsB } = b.attrs;
-  if (a.type.name !== "heading" && a.attrs.id !== b.attrs.id) return false;
-  if (JSON.stringify(attrsA) !== JSON.stringify(attrsB)) return false;
-  if (a.childCount !== b.childCount) return false;
-  for (let i = 0; i < a.childCount; i++) if (!sameNode(a.child(i), b.child(i))) return false;
-  return true;
 }
 
 /** The extent of `markType` around `pos`, if the position sits inside one. */

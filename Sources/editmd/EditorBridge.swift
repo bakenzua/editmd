@@ -130,7 +130,7 @@ final class EditorBridge: NSObject {
             let actions = queued
             queued = []
             actions.forEach { $0() }
-        case "dirty":
+        case "changed":
             onDirty?(body["dirty"] as? Bool ?? false)
         case "openLink":
             if let href = body["href"] as? String, let url = URL(string: href) { openLink(url) }

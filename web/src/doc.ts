@@ -1,0 +1,54 @@
+// Pure helpers over markdown text and ProseMirror documents.
+
+import { Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
+
+const FRONTMATTER = /^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+
+/** Split a leading YAML front matter block off the markdown body. */
+export function splitFrontmatter(text: string): { frontmatter: string; body: string } {
+  const match = FRONTMATTER.exec(text);
+  if (!match) return { frontmatter: "", body: text };
+  return { frontmatter: match[0], body: text.slice(match[0].length) };
+}
+
+export function joinFrontmatter(frontmatter: string, body: string): string {
+  if (!frontmatter) return body;
+  const fm = frontmatter.endsWith("\n") ? frontmatter : frontmatter + "\n";
+  return body.trim() === "" ? fm : fm + "\n" + body.replace(/^\n+/, "");
+}
+
+/**
+ * Document equality for dirty tracking. Ignores what the editor derives on its
+ * own: generated heading ids, and the empty paragraph the trailing plugin
+ * appends after a final table or code block.
+ */
+export function sameContent(a: ProseNode, b: ProseNode): boolean {
+  const children = (n: ProseNode) => {
+    const nodes = childrenOf(n);
+    const last = nodes.at(-1);
+    if (nodes.length > 1 && last?.type.name === "paragraph" && last.content.size === 0) nodes.pop();
+    return nodes;
+  };
+  const xs = children(a);
+  const ys = children(b);
+  return xs.length === ys.length && xs.every((child, i) => sameNode(child, ys[i]!));
+}
+
+/** Node equality, ignoring the ids the editor generates for headings. */
+export function sameNode(a: ProseNode, b: ProseNode): boolean {
+  if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks)) return false;
+  if (a.isText) return a.text === b.text;
+  const { id: _a, ...attrsA } = a.attrs;
+  const { id: _b, ...attrsB } = b.attrs;
+  if (a.type.name !== "heading" && a.attrs.id !== b.attrs.id) return false;
+  if (JSON.stringify(attrsA) !== JSON.stringify(attrsB)) return false;
+  if (a.childCount !== b.childCount) return false;
+  for (let i = 0; i < a.childCount; i++) if (!sameNode(a.child(i), b.child(i))) return false;
+  return true;
+}
+
+export function childrenOf(node: ProseNode): ProseNode[] {
+  const nodes: ProseNode[] = [];
+  node.forEach((child) => nodes.push(child));
+  return nodes;
+}

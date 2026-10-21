@@ -19,7 +19,7 @@ const diagram = "Intro\n\n```mermaid\ngraph TD\n  A --> B\n```\n\nAfter\n";
 async function make(text: string) {
   const root = document.createElement("div");
   document.body.append(root);
-  const ed = new MarkdownEditor(root, { dirty() {}, openLink() {} });
+  const ed = new MarkdownEditor(root, { changed() {}, openLink() {} });
   await ed.load(text);
   await settled();
   const view = () => (ed as any).editor.action((ctx: any) => ctx.get(editorViewCtx));
@@ -38,7 +38,7 @@ describe("mermaid diagrams", () => {
     const { root } = await make("```js\nlet a\n```\n");
     expect(root.querySelector(".code-block.mermaid")).toBeNull();
     expect(root.querySelector(".diagram")?.hasAttribute("hidden")).toBe(true);
-    expect(root.querySelector(".code-block pre")?.dataset.language).toBe("js");
+    expect(root.querySelector<HTMLElement>(".code-block pre")?.dataset.language).toBe("js");
   });
 
   test("the source shows while the cursor is inside the block", async () => {
