@@ -1,0 +1,340 @@
+:root {
+  color-scheme: light dark;
+  --text: #1f2328;
+  --muted: #656d76;
+  --faint: #8c959f;
+  --bg: #ffffff;
+  --surface: #f6f8fa;
+  --border: #d8dee4;
+  --accent: #0969da;
+  --mark: #fff8c5;
+  --selection: color-mix(in srgb, var(--accent) 22%, transparent);
+  --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --measure: 46rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --faint: #6e7681;
+    --bg: #1e1f22;
+    --surface: #2a2c30;
+    --border: #3d4148;
+    --accent: #4493f8;
+    --mark: #6b5a1d;
+  }
+}
+
+html {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.65 var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+#editor {
+  max-width: var(--measure);
+  margin: 0 auto;
+  padding: 3rem 2.5rem 40vh;
+  box-sizing: border-box;
+}
+
+/* Front matter: shown as a quiet, editable metadata block. */
+
+.frontmatter {
+  margin: 0 0 2rem;
+  padding: 0.75rem 1rem;
+  font: 12.5px/1.55 var(--font-mono);
+  color: var(--muted);
+  background: var(--surface);
+  border-radius: 8px;
+  white-space: pre-wrap;
+  outline: none;
+}
+
+.frontmatter:focus {
+  box-shadow: 0 0 0 2px var(--selection);
+}
+
+/* Source mode: the raw markdown. */
+
+.source {
+  display: block;
+  width: 100%;
+  min-height: 70vh;
+  field-sizing: content;
+  border: 0;
+  padding: 0;
+  resize: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: 14px/1.6 var(--font-mono);
+  tab-size: 4;
+}
+
+/* The rendered document. */
+
+.markdown-body {
+  outline: none;
+  word-wrap: break-word;
+  caret-color: var(--accent);
+}
+
+.markdown-body > :first-child {
+  margin-top: 0;
+}
+
+.markdown-body p,
+.markdown-body ul,
+.markdown-body ol,
+.markdown-body blockquote,
+.markdown-body pre,
+.markdown-body table,
+.markdown-body dl {
+  margin: 0 0 1em;
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3,
+.markdown-body h4,
+.markdown-body h5,
+.markdown-body h6 {
+  margin: 1.6em 0 0.6em;
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.markdown-body h1 {
+  font-size: 2.1em;
+  letter-spacing: -0.02em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-body h2 {
+  font-size: 1.55em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--border);
+}
+
+.markdown-body h3 { font-size: 1.25em; }
+.markdown-body h4 { font-size: 1.05em; }
+.markdown-body h5 { font-size: 0.95em; }
+.markdown-body h6 { font-size: 0.9em; color: var(--muted); }
+
+.markdown-body a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  text-underline-offset: 0.18em;
+  cursor: text;
+}
+
+body.cmd-down .markdown-body a {
+  cursor: pointer;
+  text-decoration-color: currentColor;
+}
+
+.markdown-body strong { font-weight: 650; }
+
+.markdown-body code {
+  font: 0.86em var(--font-mono);
+  padding: 0.15em 0.35em;
+  background: var(--surface);
+  border: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  border-radius: 5px;
+}
+
+.markdown-body pre {
+  position: relative;
+  padding: 0.9rem 1.1rem;
+  background: var(--surface);
+  border-radius: 8px;
+  overflow-x: auto;
+  font: 13.5px/1.55 var(--font-mono);
+  tab-size: 4;
+}
+
+.markdown-body pre code {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  white-space: pre;
+}
+
+.markdown-body pre[data-language]:not([data-language=""])::before {
+  content: attr(data-language);
+  position: absolute;
+  top: 0.35rem;
+  right: 0.6rem;
+  font: 11px var(--font-body);
+  color: var(--faint);
+  text-transform: lowercase;
+  pointer-events: none;
+}
+
+.markdown-body blockquote {
+  padding: 0 1em;
+  color: var(--muted);
+  border-left: 0.25em solid var(--border);
+}
+
+.markdown-body blockquote > :last-child { margin-bottom: 0; }
+
+.markdown-body ul,
+.markdown-body ol {
+  padding-left: 1.75em;
+}
+
+.markdown-body li > p { margin: 0; }
+.markdown-body li + li { margin-top: 0.2em; }
+.markdown-body li > ul,
+.markdown-body li > ol { margin: 0.2em 0 0; }
+
+.markdown-body li::marker { color: var(--muted); }
+
+/* Task lists: GFM items carry data-checked; the box is drawn in the gutter. */
+
+.markdown-body li[data-item-type="task"] {
+  list-style: none;
+  position: relative;
+}
+
+.markdown-body li[data-item-type="task"]::before {
+  content: "";
+  position: absolute;
+  left: -1.55em;
+  top: 0.3em;
+  width: 1em;
+  height: 1em;
+  box-sizing: border-box;
+  border: 1.5px solid var(--faint);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.markdown-body li[data-item-type="task"][data-checked="true"]::before {
+  background: var(--accent) no-repeat center / 75%
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2 5 8.6 9.6 3.6' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  border-color: var(--accent);
+}
+
+.markdown-body li[data-item-type="task"][data-checked="true"] > p {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: var(--faint);
+}
+
+.markdown-body hr {
+  height: 0;
+  margin: 2em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.markdown-body hr.ProseMirror-selectednode {
+  border-top-color: var(--accent);
+}
+
+.markdown-body img {
+  max-width: 100%;
+  border-radius: 4px;
+}
+
+.markdown-body img.ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}
+
+.markdown-body table {
+  border-collapse: collapse;
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow: auto;
+  font-size: 0.94em;
+}
+
+.markdown-body th,
+.markdown-body td {
+  padding: 0.4em 0.85em;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.markdown-body th {
+  font-weight: 600;
+  background: var(--surface);
+}
+
+.markdown-body td p,
+.markdown-body th p { margin: 0; }
+
+.markdown-body .selectedCell::after {
+  background: var(--selection);
+}
+
+/* Raw HTML that markdown carries through untouched. */
+
+.markdown-body span[data-type="html"] {
+  font: 0.86em var(--font-mono);
+  color: var(--muted);
+}
+
+/* Footnotes */
+
+.markdown-body sup[data-type="footnote_reference"],
+.markdown-body [data-type="footnote_reference"] {
+  font-size: 0.75em;
+  color: var(--accent);
+}
+
+.markdown-body dl[data-type="footnote_definition"],
+.markdown-body [data-type="footnote_definition"] {
+  font-size: 0.9em;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 0.5em;
+}
+
+.markdown-body [data-type="footnote_definition"] dt {
+  font-weight: 600;
+}
+
+.markdown-body [data-type="footnote_definition"] dd {
+  margin: 0;
+}
+
+/* Empty-document hint. */
+
+.markdown-body > p:only-child:has(> br.ProseMirror-trailingBreak:only-child)::before {
+  content: "Start writing…";
+  position: absolute;
+  color: var(--faint);
+  pointer-events: none;
+}
+
+.ProseMirror-gapcursor::after {
+  border-top-color: var(--text);
+}
+
+@media print {
+  #editor { max-width: none; padding: 0; }
+  .markdown-body { caret-color: transparent; }
+  .markdown-body pre { white-space: pre-wrap; }
+}

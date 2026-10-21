@@ -1,0 +1,217 @@
+import { describe, expect, test } from "bun:test";
+import { MarkdownEditor, splitFrontmatter } from "../src/editor";
+import { editorViewCtx } from "@milkdown/kit/core";
+import { TextSelection } from "@milkdown/kit/prose/state";
+
+const sample = await Bun.file(new URL("./sample.md", import.meta.url)).text();
+
+async function make(text: string) {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const events: boolean[] = [];
+  const links: string[] = [];
+  const ed = new MarkdownEditor(root, {
+    dirty: (d) => events.push(d),
+    openLink: (h) => links.push(h),
+  });
+  await ed.load(text);
+  const view = () => (ed as any).editor.action((ctx: any) => ctx.get(editorViewCtx));
+  const type = (s: string, at?: number) => {
+    const v = view();
+    const pos = at ?? v.state.selection.from;
+    v.dispatch(v.state.tr.insertText(s, pos));
+  };
+  const select = (from: number, to: number) => {
+    const v = view();
+    v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, from, to)));
+  };
+  return { ed, root, events, links, view, type, select };
+}
+
+// Forces serialization, bypassing the "unchanged returns original" path.
+const serialized = (ed: MarkdownEditor) => (ed as any).richMarkdown() as string;
+
+describe("front matter", () => {
+  test("splits a leading YAML block", () => {
+    expect(splitFrontmatter("---\na: 1\n---\n# Hi\n")).toEqual({
+      frontmatter: "---\na: 1\n---\n",
+      body: "# Hi\n",
+    });
+  });
+  test("leaves documents without it alone", () => {
+    expect(splitFrontmatter("# Hi\n---\n")).toEqual({ frontmatter: "", body: "# Hi\n---\n" });
+  });
+  test("is shown separately and preserved verbatim", async () => {
+    const { ed, root } = await make(sample);
+    const fm = root.querySelector("pre.frontmatter") as HTMLElement;
+    expect(fm.hidden).toBe(false);
+    expect(fm.textContent).toBe("---\ntitle: Sample\ntags: [a, b]\n---\n");
+    expect(serialized(ed).startsWith("---\ntitle: Sample\ntags: [a, b]\n---\n\n# Heading one")).toBe(true);
+  });
+});
+
+describe("round trip", () => {
+  test("serialization is stable after one normalization pass", async () => {
+    const first = serialized((await make(sample)).ed);
+    const second = serialized((await make(first)).ed);
+    expect(second).toBe(first);
+  });
+
+  test.each([
+    ["# Title\n\nPara with **bold** and *em*.\n"],
+    ["- a\n- b\n  - c\n"],
+    ["1. one\n2. two\n"],
+    ["- [ ] todo\n- [x] done\n"],
+    ["> quote\n"],
+    ["```python\nprint('hi')\n```\n"],
+    ["| a | b |\n| - | - |\n| 1 | 2 |\n"],
+    ["Text[^1].\n\n[^1]: Note.\n"],
+    ["![img](a/b.png)\n"],
+    ["Line one\\\nline two\n"],
+  ])("%j survives unchanged", async (md) => {
+    expect(serialized((await make(md)).ed)).toBe(md);
+  });
+
+  test("renders GFM structures as rich content", async () => {
+    const { root } = await make(sample);
+    expect(root.querySelector("h1")?.textContent).toBe("Heading one");
+    expect(root.querySelector("table")).not.toBeNull();
+    expect(root.querySelector("del, s")?.textContent).toBe("strike");
+    expect(root.querySelector('li[data-item-type="task"]')).not.toBeNull();
+    expect(root.querySelector("img[src]")?.getAttribute("src")).toBe("images/pic.png");
+  });
+});
+
+describe("saving", () => {
+  test("a document ending in a table is clean right after loading", async () => {
+    const { ed } = await make("| a |\n| - |\n| 1 |\n");
+    expect(ed.isDirty()).toBe(false);
+  });
+
+  test("an untouched document saves back byte-for-byte", async () => {
+    const odd = "Some  *odd*   formatting\n\n\n\n* star\n+ plus\n";
+    const { ed } = await make(odd);
+    expect(ed.isDirty()).toBe(false);
+    expect(ed.getMarkdown()).toBe(odd);
+  });
+
+  test("an edited document saves as markdown", async () => {
+    const { ed, type } = await make("# Title\n\nBody.\n");
+    type("New ", 1);
+    expect(ed.isDirty()).toBe(true);
+    expect(ed.getMarkdown()).toBe("# New Title\n\nBody.\n");
+  });
+
+  test("CRLF files keep their line endings", async () => {
+    const { ed, type } = await make("# Title\r\n\r\nBody.\r\n");
+    type("X", 1);
+    expect(ed.getMarkdown()).toBe("# XTitle\r\n\r\nBody.\r\n");
+  });
+
+  test("markSaved makes the current content the clean baseline", async () => {
+    const { ed, type, events } = await make("Hello\n");
+    type("Oh, ", 1);
+    const saved = ed.getMarkdown();
+    ed.markSaved(saved);
+    expect(ed.isDirty()).toBe(false);
+    expect(events.at(-1)).toBe(false);
+    expect(ed.getMarkdown()).toBe(saved);
+  });
+});
+
+describe("dirty tracking", () => {
+  test("reports edits, and undoing back to the original is clean again", async () => {
+    const { ed, type, events } = await make("Hello\n");
+    expect(events).toEqual([false]);
+    type("!", 6);
+    expect(events).toEqual([false, true]);
+    ed.run("undo");
+    expect(ed.isDirty()).toBe(false);
+    expect(events.at(-1)).toBe(false);
+  });
+
+  test("front matter edits count", async () => {
+    const { ed, root } = await make(sample);
+    const fm = root.querySelector("pre.frontmatter") as HTMLElement;
+    fm.textContent = "---\ntitle: Changed\n---\n";
+    fm.dispatchEvent(new Event("input"));
+    expect(ed.isDirty()).toBe(true);
+    expect(ed.getMarkdown().startsWith("---\ntitle: Changed\n---\n\n# Heading one")).toBe(true);
+  });
+});
+
+describe("source mode", () => {
+  test("shows the raw text and round-trips edits made there", async () => {
+    const { ed, root } = await make("# Title\n");
+    expect(await ed.toggleSource()).toBe(true);
+    const ta = root.querySelector("textarea") as HTMLTextAreaElement;
+    expect(ta.value).toBe("# Title\n");
+    expect(ed.isDirty()).toBe(false);
+    ta.value = "# Title\n\n**more**\n";
+    ta.dispatchEvent(new Event("input"));
+    expect(ed.isDirty()).toBe(true);
+    expect(ed.getMarkdown()).toBe("# Title\n\n**more**\n");
+    expect(await ed.toggleSource()).toBe(false);
+    expect(root.querySelector("strong")?.textContent).toBe("more");
+    expect(ed.isDirty()).toBe(true);
+  });
+
+  test("toggling without edits stays clean", async () => {
+    const { ed } = await make(sample);
+    await ed.toggleSource();
+    await ed.toggleSource();
+    expect(ed.isDirty()).toBe(false);
+    expect(ed.getMarkdown()).toBe(sample);
+  });
+});
+
+describe("commands", () => {
+  test("bold toggles the selection", async () => {
+    const { ed, select } = await make("make me bold\n");
+    select(9, 13);
+    expect(ed.run("bold")).toBe(true);
+    expect(ed.getMarkdown()).toBe("make me **bold**\n");
+  });
+
+  test("heading levels", async () => {
+    const { ed, select } = await make("title\n");
+    select(2, 2);
+    ed.run("heading", 2);
+    expect(ed.getMarkdown()).toBe("## title\n");
+    ed.run("paragraph");
+    expect(ed.getMarkdown()).toBe("title\n");
+  });
+
+  test("link: add to a selection, edit, and remove", async () => {
+    const { ed, select } = await make("see docs here\n");
+    select(5, 9);
+    ed.run("link", "https://a.example");
+    expect(ed.getMarkdown()).toBe("see [docs](https://a.example) here\n");
+    select(6, 6);
+    expect(ed.selectedLink()).toBe("https://a.example");
+    ed.run("link", "https://b.example");
+    expect(ed.getMarkdown()).toBe("see [docs](https://b.example) here\n");
+    select(6, 6);
+    ed.run("link", "");
+    expect(ed.getMarkdown()).toBe("see docs here\n");
+  });
+
+  test("clicking a task's checkbox gutter toggles it", async () => {
+    const { ed, root } = await make("- [ ] todo\n");
+    const li = root.querySelector('li[data-item-type="task"]') as HTMLElement;
+    const p = li.firstElementChild as HTMLElement;
+    p.getBoundingClientRect = () => ({ left: 30 }) as DOMRect;
+    li.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40 }));
+    expect(ed.isDirty()).toBe(false);
+    li.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10 }));
+    expect(ed.getMarkdown()).toBe("- [x] todo\n");
+  });
+
+  test("cmd-click on a link asks the host to open it", async () => {
+    const { root, links } = await make("[x](https://example.com)\n");
+    const a = root.querySelector("a")!;
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
+    a.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(links).toEqual(["https://example.com"]);
+  });
+});

@@ -1,0 +1,303 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+/// One document window: the editor page, a find bar, and the menu actions
+/// that drive them.
+@MainActor
+final class EditorWindowController: NSWindowController, NSMenuItemValidation {
+    let bridge = EditorBridge()
+    private let findBar = FindBar()
+    private var sourceMode = false
+
+    init() {
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 940),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.minSize = NSSize(width: 420, height: 300)
+        window.backgroundColor = .textBackgroundColor
+        window.tabbingMode = .preferred
+
+        let stack = NSStackView(views: [findBar, bridge.webView])
+        stack.orientation = .vertical
+        stack.spacing = 0
+        stack.alignment = .width
+        findBar.isHidden = true
+        window.contentView = stack
+
+        super.init(window: window)
+        shouldCascadeWindows = true
+        window.setFrame(Self.initialFrame(for: window), display: false)
+
+        findBar.onFind = { [weak self] query, backwards, incremental in
+            self?.find(query, backwards: backwards, incremental: incremental)
+        }
+        findBar.onClose = { [weak self] in self?.hideFindBar() }
+
+        bridge.onDirty = { [weak self] dirty in
+            self?.document?.updateChangeCount(dirty ? .changeDone : .changeCleared)
+        }
+        bridge.onOpenLink = { url in NSWorkspace.shared.open(url) }
+        bridge.onOpenFile = { url in Self.open(file: url) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var document: AnyObject? {
+        didSet {
+            guard let document = document as? Document, document !== oldValue else { return }
+            bridge.load(document.text, directory: document.fileURL?.deletingLastPathComponent())
+        }
+    }
+
+    override func windowDidLoad() {
+        super.windowDidLoad()
+        window?.makeFirstResponder(bridge.webView)
+    }
+
+    private static func initialFrame(for window: NSWindow) -> NSRect {
+        guard let screen = NSScreen.main?.visibleFrame else { return window.frame }
+        let size = NSSize(width: min(860, screen.width - 80), height: min(940, screen.height - 60))
+        return NSRect(
+            x: screen.midX - size.width / 2,
+            y: screen.maxY - size.height - (screen.height - size.height) / 4,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    /// Open a linked file: text documents in editmd, anything else in its app.
+    private static func open(file url: URL) {
+        let type = UTType(filenameExtension: url.pathExtension)
+        if let type, type.conforms(to: .text) || type.identifier == "net.daringfireball.markdown" {
+            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
+                if let error { NSApp.presentError(error) }
+            }
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: Formatting
+
+    /// Runs the editor command named by the menu item's `representedObject`;
+    /// heading items carry their level in `tag`.
+    @objc func formatSelection(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? String else { return }
+        bridge.run(command, command == "heading" ? sender.tag : nil)
+    }
+
+    @objc func editLink(_ sender: Any?) {
+        Task {
+            let current = await bridge.selectedLink()
+            guard let window else { return }
+            let alert = NSAlert()
+            alert.messageText = current == nil ? "Add Link" : "Edit Link"
+            alert.informativeText = "Enter the URL for the selected text."
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
+            field.placeholderString = "https://"
+            field.stringValue = current ?? Self.urlFromPasteboard() ?? ""
+            alert.accessoryView = field
+            alert.addButton(withTitle: current == nil ? "Add" : "Update")
+            alert.addButton(withTitle: "Cancel")
+            if current != nil { alert.addButton(withTitle: "Remove Link") }
+            alert.window.initialFirstResponder = field
+            let response = await alert.beginSheetModal(for: window)
+            switch response {
+            case .alertFirstButtonReturn:
+                let href = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                bridge.run("link", href)
+            case .alertThirdButtonReturn:
+                bridge.run("link", "")
+            default:
+                break
+            }
+            bridge.focus()
+        }
+    }
+
+    private static func urlFromPasteboard() -> String? {
+        guard let string = NSPasteboard.general.string(forType: .string),
+              let url = URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let scheme = url.scheme, ["http", "https", "mailto"].contains(scheme)
+        else { return nil }
+        return url.absoluteString
+    }
+
+    // MARK: Undo
+
+    // The page owns undo history, so these replace NSResponder's undo:/redo:.
+    // Cmd-Z itself usually never reaches the menu: the page handles the key.
+    @objc func undoEdit(_ sender: Any?) { bridge.history("undo") }
+    @objc func redoEdit(_ sender: Any?) { bridge.history("redo") }
+
+    // MARK: View
+
+    @objc func toggleSourceMode(_ sender: Any?) {
+        Task { sourceMode = await bridge.toggleSource() }
+    }
+
+    @objc func zoomIn(_ sender: Any?) { setZoom(bridge.webView.pageZoom * 1.1) }
+    @objc func zoomOut(_ sender: Any?) { setZoom(bridge.webView.pageZoom / 1.1) }
+    @objc func actualSize(_ sender: Any?) { setZoom(1) }
+
+    private func setZoom(_ zoom: CGFloat) {
+        bridge.webView.pageZoom = min(max(zoom, 0.5), 3)
+    }
+
+    // MARK: Find
+
+    @objc func showFindBar(_ sender: Any?) {
+        findBar.isHidden = false
+        findBar.focus()
+    }
+
+    @objc func findNextMatch(_ sender: Any?) { findAgain(backwards: false) }
+    @objc func findPreviousMatch(_ sender: Any?) { findAgain(backwards: true) }
+
+    private func findAgain(backwards: Bool) {
+        if findBar.query.isEmpty {
+            showFindBar(nil)
+        } else {
+            find(findBar.query, backwards: backwards, incremental: false)
+        }
+    }
+
+    private func hideFindBar() {
+        findBar.isHidden = true
+        window?.makeFirstResponder(bridge.webView)
+    }
+
+    private func find(_ query: String, backwards: Bool, incremental: Bool) {
+        guard !query.isEmpty else {
+            findBar.setResult(found: true)
+            return
+        }
+        Task {
+            // While typing, search again from the current match's start so
+            // the match grows with the query instead of jumping ahead.
+            if incremental { await bridge.collapseSelection() }
+            let config = WKFindConfiguration()
+            config.backwards = backwards
+            config.caseSensitive = false
+            config.wraps = true
+            let result = try? await bridge.webView.find(query, configuration: config)
+            findBar.setResult(found: result?.matchFound ?? false)
+        }
+    }
+
+    // MARK: Validation
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(toggleSourceMode(_:)):
+            item.title = sourceMode ? "Show Rendered Markdown" : "Show Markdown Source"
+            return true
+        case #selector(formatSelection(_:)), #selector(editLink(_:)):
+            return !sourceMode
+        default:
+            return true
+        }
+    }
+}
+
+/// A Safari-style find bar shown above the document.
+@MainActor
+final class FindBar: NSView, NSSearchFieldDelegate {
+    var onFind: ((_ query: String, _ backwards: Bool, _ incremental: Bool) -> Void)?
+    var onClose: (() -> Void)?
+
+    private let field = NSSearchField()
+    private let arrows = NSSegmentedControl()
+    private let done = NSButton(title: "Done", target: nil, action: nil)
+
+    var query: String { field.stringValue }
+
+    init() {
+        super.init(frame: .zero)
+        field.placeholderString = "Find"
+        field.delegate = self
+        field.sendsSearchStringImmediately = false
+        field.sendsWholeSearchString = true
+
+        arrows.segmentCount = 2
+        arrows.trackingMode = .momentary
+        arrows.setImage(NSImage(systemSymbolName: "chevron.left", accessibilityDescription: "Previous"), forSegment: 0)
+        arrows.setImage(NSImage(systemSymbolName: "chevron.right", accessibilityDescription: "Next"), forSegment: 1)
+        arrows.target = self
+        arrows.action = #selector(step)
+
+        done.bezelStyle = .push
+        done.controlSize = .small
+        done.target = self
+        done.action = #selector(close)
+
+        field.controlSize = .small
+        arrows.controlSize = .small
+
+        let row = NSStackView(views: [field, arrows, done])
+        row.orientation = .horizontal
+        row.spacing = 8
+        row.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        separator.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(row)
+        addSubview(separator)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor),
+            row.topAnchor.constraint(equalTo: topAnchor),
+            row.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            separator.leadingAnchor.constraint(equalTo: leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: trailingAnchor),
+            separator.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func focus() {
+        window?.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+    }
+
+    func setResult(found: Bool) {
+        field.textColor = found ? .labelColor : .systemRed
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        onFind?(field.stringValue, false, true)
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(cancelOperation(_:)):
+            close()
+            return true
+        case #selector(insertNewline(_:)):
+            let backwards = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
+            onFind?(field.stringValue, backwards, false)
+            return true
+        default:
+            return false
+        }
+    }
+
+    @objc private func step() {
+        onFind?(field.stringValue, arrows.selectedSegment == 0, false)
+    }
+
+    @objc private func close() {
+        onClose?()
+    }
+}
