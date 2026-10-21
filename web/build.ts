@@ -9,11 +9,17 @@ const result = await Bun.build({
   outdir: out,
   minify: true,
   target: "browser",
-  naming: "[name].[ext]",
+  format: "esm",
+  // Mermaid lands in its own chunks and loads only when a diagram appears.
+  splitting: true,
+  naming: { entry: "[name].[ext]", chunk: "chunk-[hash].[ext]", asset: "[name].[ext]" },
 });
 if (!result.success) {
   for (const log of result.logs) console.error(log);
   process.exit(1);
 }
 await cp("./src/index.html", out + "index.html");
-console.log(result.outputs.map((o) => `${o.path.replace(out, "")} ${(o.size / 1024).toFixed(0)}K`).join("\n"));
+const size = (bytes: number) => `${(bytes / 1024).toFixed(0)}K`;
+const chunks = result.outputs.filter((o) => o.kind === "chunk");
+for (const o of result.outputs.filter((o) => o.kind !== "chunk")) console.log(`${o.path.replace(out, "")} ${size(o.size)}`);
+console.log(`${chunks.length} lazy chunks ${size(chunks.reduce((sum, o) => sum + o.size, 0))}`);

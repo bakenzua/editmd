@@ -7,6 +7,7 @@ import "@milkdown/kit/prose/tables/style/tables.css";
 import "@milkdown/kit/prose/gapcursor/style/gapcursor.css";
 import "./style.css";
 import { MarkdownEditor, type CommandName } from "./editor";
+import { settled } from "./diagrams";
 
 type Message =
   | { type: "ready" }
@@ -72,6 +73,8 @@ const api = {
   toggleSource: () => editor.toggleSource(),
   isSourceMode: () => editor.isSourceMode(),
   focus: () => editor.focus(),
+  /** Resolves once pending diagrams have rendered. */
+  settled,
 };
 
 window.editmd = api;

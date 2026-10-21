@@ -43,6 +43,7 @@ import { cursor } from "@milkdown/kit/plugin/cursor";
 import { indent } from "@milkdown/kit/plugin/indent";
 import { trailing } from "@milkdown/kit/plugin/trailing";
 import { $prose } from "@milkdown/kit/utils";
+import { diagrams } from "./diagrams";
 import { Plugin, TextSelection } from "@milkdown/kit/prose/state";
 import { Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
 
@@ -347,6 +348,7 @@ export class MarkdownEditor {
       .use(cursor)
       .use(indent)
       .use(trailing)
+      .use(diagrams)
       .use(dirtyTracker)
       .create();
     this.editor = editor;

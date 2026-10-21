@@ -116,7 +116,7 @@ final class Headless: NSObject, NSApplicationDelegate {
         let webView = bridge.webView
         // Let images decode and layout settle, then fit the page to its content.
         _ = try await webView.callAsyncJavaScript(
-            "await Promise.all([...document.images].map(i => i.decode().catch(() => {}))); await new Promise(r => setTimeout(r, 100))",
+            "await editmd.settled(); await Promise.all([...document.images].map(i => i.decode().catch(() => {}))); await new Promise(r => setTimeout(r, 100))",
             contentWorld: .page
         )
         let height = try await webView.callAsyncJavaScript(

@@ -8,6 +8,7 @@
   --border: #d8dee4;
   --accent: #0969da;
   --mark: #fff8c5;
+  --danger: #cf222e;
   --selection: color-mix(in srgb, var(--accent) 22%, transparent);
   --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -24,6 +25,7 @@
     --border: #3d4148;
     --accent: #4493f8;
     --mark: #6b5a1d;
+    --danger: #ff7b72;
   }
 }
 
@@ -337,4 +339,50 @@ body.cmd-down .markdown-body a {
   #editor { max-width: none; padding: 0; }
   .markdown-body { caret-color: transparent; }
   .markdown-body pre { white-space: pre-wrap; }
+}
+
+/* Mermaid diagrams: the rendered diagram, with the source shown while editing. */
+
+.markdown-body .code-block.mermaid:not(.editing) > pre {
+  display: none;
+}
+
+.markdown-body .code-block.mermaid.editing > pre {
+  margin-bottom: 0.5em;
+}
+
+.markdown-body .diagram {
+  display: flex;
+  justify-content: center;
+  margin: 0 0 1em;
+  padding: 1rem;
+  border-radius: 8px;
+  cursor: pointer;
+  overflow-x: auto;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.markdown-body .code-block.mermaid:not(.editing) > .diagram:hover {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.markdown-body .code-block.mermaid.editing > .diagram {
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.markdown-body .diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body .diagram-empty,
+.markdown-body .diagram-error {
+  font: 12.5px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  color: var(--faint);
+}
+
+.markdown-body .diagram-error {
+  color: var(--danger);
 }
