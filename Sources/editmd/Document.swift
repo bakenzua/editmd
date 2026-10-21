@@ -1,16 +1,28 @@
 import AppKit
+import EditmdCore
 import WebKit
 
-/// A markdown file. NSDocument provides opening, saving, Save As, revert,
-/// the edited dot and the unsaved-changes prompt; the editor page provides
-/// the markdown to write.
+/// A markdown file. NSDocument provides opening, Save As, revert, the edited
+/// dot and the unsaved-changes prompt for untitled documents; the editor page
+/// provides the markdown to write.
+///
+/// Documents with a file save themselves shortly after each change, and pick
+/// up changes other programs make to the file, merging them with any unsaved
+/// edits. `Persistence` decides when; this class carries its decisions out.
 ///
 /// The Objective-C name matches `NSDocumentClass` in Info.plist.
 @objc(Document)
 final class Document: NSDocument {
-    /// The text as last read from or handed to disk.
-    private(set) var text = ""
-    private var hasBOM = false
+    /// The file's contents as last read from or written to disk.
+    private(set) var file = TextFile(text: "")
+    var text: String { file.text }
+
+    private var persistence = Persistence()
+    private var wakeTimer: Timer?
+    /// The status the window shows, updated with every decision.
+    private(set) var saveLabel: SaveLabel = .none {
+        didSet { if saveLabel != oldValue { editor?.showSaveLabel(saveLabel) } }
+    }
 
     private var editor: EditorWindowController? {
         windowControllers.first as? EditorWindowController
@@ -21,7 +33,8 @@ final class Document: NSDocument {
         hasUndoManager = false  // the editor page keeps its own history
     }
 
-    // Classic explicit saving: Cmd-S writes the file, closing asks first.
+    // Saving is handled here (autosave after edits, Cmd-S, saving on close),
+    // so NSDocument's own autosave-in-place stays off.
     override class var autosavesInPlace: Bool { false }
 
     override func makeWindowControllers() {
@@ -31,32 +44,31 @@ final class Document: NSDocument {
     override var fileURL: URL? {
         didSet {
             let directory = fileURL?.deletingLastPathComponent()
-            onMain { $0.editor?.bridge.setDirectory(directory) }
+            let autosaves = fileURL != nil
+            onMain {
+                $0.editor?.bridge.setDirectory(directory)
+                $0.send(.autosaves(autosaves))
+            }
         }
     }
 
     // MARK: Reading and writing
 
     override func read(from data: Data, ofType typeName: String) throws {
-        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
-        hasBOM = data.starts(with: bom)
-        let body = hasBOM ? data.dropFirst(bom.count) : data
-        guard let string = String(data: body, encoding: .utf8) ?? String(data: body, encoding: .windowsCP1252) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
-        text = string
+        guard let file = TextFile(data: data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        self.file = file
         // On revert the window already exists and needs the new contents.
         let directory = fileURL?.deletingLastPathComponent()
-        onMain { $0.editor?.bridge.load(string, directory: directory) }
+        onMain { $0.editor?.bridge.load(file.text, directory: directory) }
     }
 
     override func data(ofType typeName: String) throws -> Data {
-        (hasBOM ? Data([0xEF, 0xBB, 0xBF]) : Data()) + Data(text.utf8)
+        file.data
     }
 
-    /// Every save (Save, Save As, Save To, saving from the close prompt) comes
-    /// through here. Pull the markdown out of the page first, then let
-    /// NSDocument write it through `data(ofType:)`.
+    /// Every save (autosave, Save, Save As, Save To, saving on close) comes
+    /// through here. Merge in anything newer on disk, pull the markdown out of
+    /// the page, then let NSDocument write it through `data(ofType:)`.
     override func save(
         to url: URL,
         ofType typeName: String,
@@ -67,21 +79,132 @@ final class Document: NSDocument {
             super.save(to: url, ofType: typeName, for: saveOperation, completionHandler: completionHandler)
             return
         }
+        let tracked = saveOperation != .saveToOperation
+        if tracked { send(.saveStarted) }
         Task { @MainActor in
             let markdown: String
             do {
+                if url == fileURL { try await mergeFromDisk() }
                 markdown = try await editor.bridge.markdown()
             } catch {
+                if tracked { send(.saveFinished(error: error.localizedDescription)) }
                 completionHandler(error)
                 return
             }
-            text = markdown
-            super.save(to: url, ofType: typeName, for: saveOperation) { error in
-                if error == nil, saveOperation != .saveToOperation {
+            let previous = file
+            file.text = markdown
+            super.save(to: url, ofType: typeName, for: saveOperation) { [self] error in
+                if error != nil {
+                    file = previous
+                } else if tracked {
                     editor.bridge.markSaved(markdown)
                 }
+                if tracked { send(.saveFinished(error: error?.localizedDescription)) }
                 completionHandler(error)
             }
+        }
+    }
+
+    /// Cmd-S saves in place without NSDocument's checks for changes on disk:
+    /// those are merged instead.
+    override func save(_ sender: Any?) {
+        guard let fileURL, let fileType else { return super.save(sender) }
+        save(to: fileURL, ofType: fileType, for: .saveOperation) { [weak self] error in
+            guard let error, let self else { return }
+            if let window = windowForSheet {
+                presentError(error, modalFor: window, delegate: nil, didPresent: nil, contextInfo: nil)
+            } else {
+                presentError(error)
+            }
+        }
+    }
+
+    /// Closing (or quitting) saves unsaved edits instead of asking about them.
+    override func canClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        guard let fileURL, let fileType, isDocumentEdited else {
+            return super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+        }
+        save(to: fileURL, ofType: fileType, for: .saveOperation) { error in
+            if error == nil {
+                Self.answer(delegate, selector, self, shouldClose: true, contextInfo)
+            } else {
+                // Fall back to asking, so nothing is lost silently.
+                self.askToClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+            }
+        }
+    }
+
+    private func askToClose(withDelegate delegate: Any, shouldClose selector: Selector?, contextInfo: UnsafeMutableRawPointer?) {
+        super.canClose(withDelegate: delegate, shouldClose: selector, contextInfo: contextInfo)
+    }
+
+    /// Calls `-document:shouldClose:contextInfo:`-style delegate callbacks.
+    private static func answer(_ delegate: Any, _ selector: Selector?, _ document: NSDocument, shouldClose: Bool, _ contextInfo: UnsafeMutableRawPointer?) {
+        guard let selector, let target = delegate as? NSObject, let method = target.method(for: selector) else { return }
+        typealias Callback = @convention(c) (NSObject, Selector, NSDocument, Bool, UnsafeMutableRawPointer?) -> Void
+        unsafeBitCast(method, to: Callback.self)(target, selector, document, shouldClose, contextInfo)
+    }
+
+    // MARK: Changes on disk
+
+    override func presentedItemDidChange() {
+        // Not super: NSDocument would only note the change for its save-time warning.
+        onMain { $0.send(.diskChanged) }
+    }
+
+    /// If the file holds something other than what was last read or written,
+    /// fold it into the editor and take it as the new baseline.
+    private func mergeFromDisk() async throws {
+        guard let fileURL, let editor, let disk = try await Self.read(fileURL, presenter: self) else { return }
+        guard disk.file != file else { return }
+        try await editor.bridge.merge(disk.file.text)
+        file = disk.file
+        fileModificationDate = disk.modified
+    }
+
+    /// Reads the file under coordination, off the main thread.
+    private static func read(_ url: URL, presenter: NSFilePresenter) async throws -> (file: TextFile, modified: Date?)? {
+        try await Task.detached {
+            var coordinationError: NSError?
+            var result: Result<(TextFile, Date?)?, Error> = .success(nil)
+            NSFileCoordinator(filePresenter: presenter).coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
+                result = Result {
+                    guard let data = try? Data(contentsOf: url), let file = TextFile(data: data) else { return nil }
+                    let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    return (file, modified)
+                }
+            }
+            if let coordinationError { throw coordinationError }
+            return try result.get()
+        }.value
+    }
+
+    // MARK: Persistence decisions
+
+    /// The editor reports every content change, with whether it is unsaved.
+    func contentChanged(dirty: Bool) {
+        if dirty != isDocumentEdited { updateChangeCount(dirty ? .changeDone : .changeCleared) }
+        send(.changed(dirty: dirty))
+    }
+
+    private func send(_ event: Persistence.Event) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let decision = persistence.handle(event, at: now)
+        saveLabel = decision.label
+        wakeTimer?.invalidate()
+        wakeTimer = decision.wake.map { at in
+            Timer.scheduledTimer(withTimeInterval: max(at - now, 0), repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated { self?.send(.tick) }
+            }
+        }
+        if decision.checkDisk {
+            Task { @MainActor in
+                do { try await mergeFromDisk() } catch { NSLog("editmd: could not merge changes from disk: %@", String(describing: error)) }
+                send(.diskChecked)
+            }
+        }
+        if decision.save, let fileURL, let fileType {
+            save(to: fileURL, ofType: fileType, for: .saveOperation) { _ in }
         }
     }
 

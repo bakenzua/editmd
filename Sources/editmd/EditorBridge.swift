@@ -7,9 +7,10 @@ import WebKit
 final class EditorBridge: NSObject {
     let webView: WKWebView
 
-    /// Dirty state reported by the page. `false` once the content matches the
-    /// last load or save again, for example after undoing every edit.
-    var onDirty: ((Bool) -> Void)?
+    /// Called after every content change with whether it is unsaved: `false`
+    /// once it matches the last load or save again, for example after
+    /// undoing every edit.
+    var onChange: ((Bool) -> Void)?
     var onOpenLink: ((URL) -> Void)?
     var onOpenFile: ((URL) -> Void)?
 
@@ -58,6 +59,14 @@ final class EditorBridge: NSObject {
     /// Serialize the content even if it is unchanged (used for checks).
     func serialize() async throws -> String {
         try await webView.callAsyncJavaScript("return editmd.serialize()", contentWorld: .page) as? String ?? ""
+    }
+
+    /// The file now holds `text`, written by someone else: merge it in.
+    func merge(_ text: String) async throws {
+        // Before the page is up there are no edits to keep: just show `text`.
+        guard ready else { return load(text, directory: lastLoad?.directory) }
+        _ = try await webView.callAsyncJavaScript("editmd.merge(text)", arguments: ["text": text], contentWorld: .page)
+        lastLoad = lastLoad.map { (text, $0.directory) }
     }
 
     func markSaved(_ text: String) {
@@ -131,7 +140,7 @@ final class EditorBridge: NSObject {
             queued = []
             actions.forEach { $0() }
         case "changed":
-            onDirty?(body["dirty"] as? Bool ?? false)
+            onChange?(body["dirty"] as? Bool ?? false)
         case "openLink":
             if let href = body["href"] as? String, let url = URL(string: href) { openLink(url) }
         default:

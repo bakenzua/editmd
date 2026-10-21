@@ -1,11 +1,15 @@
 #!/bin/bash
-# Runs every check: the editor's unit tests, then the built app against the
-# real WebKit page (round trip, normalization, and the document self-test).
+# Runs every check: the editor's type check and unit tests, the Swift core's
+# tests, then the built app against the real WebKit page (round trip,
+# normalization, and the document self-test).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-echo "==> Editor unit tests"
-(cd web && bun test)
+echo "==> Editor type check and unit tests"
+(cd web && bun run --silent typecheck && bun test)
+
+echo "==> Core unit tests"
+swift test --quiet
 
 [[ -x build/editmd.app/Contents/MacOS/editmd ]] || scripts/build.sh
 bin=build/editmd.app/Contents/MacOS/editmd

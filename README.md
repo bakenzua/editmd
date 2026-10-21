@@ -20,7 +20,9 @@ make install     # builds build/editmd.app, copies it to ~/Applications, registe
 
 Type as you would in any word processor. Markdown shortcuts also work as you type: `# ` starts a heading, `- ` a list, `> ` a quote, `` ``` `` a code block, and `**bold**` turns bold when you close it.
 
-Saving follows the usual Mac rules. Cmd-S writes the file, the close button shows a dot while there are unsaved changes, and closing asks before discarding them. Undoing back to the saved text clears the dot. Save As, Revert to Saved, Open Recent and printing work too.
+editmd saves as you go. A second after you stop typing, or every five seconds if you keep going, it writes the file. The title bar says "Saving…" until the changes are on disk, then "Saved" for a moment. Cmd-S saves straight away, and closing a window saves instead of asking. If a save fails, the title bar says "Not Saved", and hovering over it shows why. A new document has no file yet, so it works the usual Mac way (a dot on the close button, a prompt on close) until you save it somewhere. Save As, Revert to Saved, Open Recent and printing work too.
+
+Other programs can edit the file while it is open, a coding agent for example. editmd notices and merges their changes into the window. With nothing unsaved, the window just shows the new version. With unsaved edits, both sides' changes are kept: edits to different paragraphs, list items or table rows combine, your cursor stays where it was, and Cmd-Z undoes only your own edits. If you and the other program change the same paragraph at the same time, the paragraph keeps both changes, which may need tidying.
 
 If you open a file and save it without editing, the bytes on disk stay exactly as they were. Once you edit, the whole document is written out by the serializer, which normalizes some style choices: `*` bullets become `-`, table columns get padded, and a few literal characters get backslash escapes.
 
@@ -42,10 +44,15 @@ Cmd-click opens a link. Links to other text files open in editmd, and `#heading`
 
 ## How it works
 
-editmd is an AppKit document-based app. NSDocument handles opening, saving, the edited state and the close prompt. Each window holds a WKWebView running a [Milkdown](https://milkdown.dev) editor (ProseMirror for editing, remark for parsing and serializing CommonMark and GFM), bundled into the app so nothing is loaded from the network. [Mermaid](https://mermaid.js.org) is bundled the same way, split into chunks the page loads on demand.
+editmd is an AppKit document-based app. NSDocument handles opening, writing files and the edited state. Each window holds a WKWebView running a [Milkdown](https://milkdown.dev) editor (ProseMirror for editing, remark for parsing and serializing CommonMark and GFM), bundled into the app so nothing is loaded from the network. [Mermaid](https://mermaid.js.org) is bundled the same way, split into chunks the page loads on demand.
 
-- `Sources/editmd/` is the Swift app. `Document.swift` reads and writes files. On save it asks the page for markdown first. `EditorBridge.swift` wraps the page's `window.editmd` API, and `AssetSchemeHandler.swift` serves the page and local images over an `editmd:` URL scheme.
-- `web/src/editor.ts` is the editor: loading, serializing, dirty tracking, source mode and formatting commands. `web/src/diagrams.ts` renders mermaid blocks. `web/test/` holds their unit tests, which run under bun with happy-dom.
+The document in each window lives in a [Yjs](https://yjs.dev) CRDT, bound to ProseMirror with y-prosemirror. The page remembers the state the file was last known to hold. When the file changes, the page parses the new text, replays the difference as edits against that state, block by block, and lets Yjs merge them with the user's. Front matter and source mode merge the same way, as plain text.
+
+The deciding is kept apart from the doing. The merge logic is pure functions over encoded Yjs states, and when to save, when to reread the file and what the title bar says come from a pure state machine. The editor page, `Document` and the views carry out their results. Both halves have property tests.
+
+- `Sources/editmd/` is the Swift app. `Document.swift` reads, writes and watches files, carrying out the decisions of `Persistence`. On save it merges anything newer on disk and asks the page for markdown. `EditorBridge.swift` wraps the page's `window.editmd` API, and `AssetSchemeHandler.swift` serves the page and local images over an `editmd:` URL scheme.
+- `Sources/EditmdCore/` is the app's pure core: `Persistence.swift` (the autosave and file-watching state machine) and `TextFile.swift` (decoding). `Tests/EditmdCoreTests/` checks it against a simulated editor, file and clock.
+- `web/src/editor.ts` is the editor: loading, merging, serializing, dirty tracking, source mode and formatting commands. `web/src/sync.ts` and `web/src/diff.ts` are the merge core, and `web/src/diagrams.ts` renders mermaid blocks. `web/test/` holds their unit and property tests, which run under bun with happy-dom and fast-check.
 - `scripts/` builds, installs and checks the app. The app icon is drawn by `scripts/make-icon.swift` at build time.
 
 The binary has a few headless modes, used by `make check`, that drive the real page in WebKit without showing a window:
@@ -54,5 +61,6 @@ The binary has a few headless modes, used by `make check`, that drive the real p
 editmd --roundtrip FILE        # what Save writes for an untouched FILE
 editmd --normalize FILE        # FILE re-serialized by the editor
 editmd --snapshot FILE OUT.png [--dark] [--width N]
-editmd --selftest FILE         # opens, edits, undoes, saves and reverts FILE (overwrites it)
+editmd --selftest FILE         # opens, edits, undoes, saves and reverts FILE (overwrites it),
+                               # then checks autosave and outside edits on a scratch file beside it
 ```

@@ -1,4 +1,5 @@
 import AppKit
+import EditmdCore
 import UniformTypeIdentifiers
 import WebKit
 
@@ -8,6 +9,7 @@ import WebKit
 final class EditorWindowController: NSWindowController, NSMenuItemValidation {
     let bridge = EditorBridge()
     private let findBar = FindBar()
+    private let saveStatus = SaveStatusView()
     private var sourceMode = false
 
     init() {
@@ -30,6 +32,10 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
 
         super.init(window: window)
         shouldCascadeWindows = true
+        let accessory = NSTitlebarAccessoryViewController()
+        accessory.view = saveStatus
+        accessory.layoutAttribute = .trailing
+        window.addTitlebarAccessoryViewController(accessory)
         window.setFrame(Self.initialFrame(for: window), display: false)
 
         findBar.onFind = { [weak self] query, backwards, incremental in
@@ -37,8 +43,8 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         }
         findBar.onClose = { [weak self] in self?.hideFindBar() }
 
-        bridge.onDirty = { [weak self] dirty in
-            self?.document?.updateChangeCount(dirty ? .changeDone : .changeCleared)
+        bridge.onChange = { [weak self] dirty in
+            (self?.document as? Document)?.contentChanged(dirty: dirty)
         }
         bridge.onOpenLink = { url in NSWorkspace.shared.open(url) }
         bridge.onOpenFile = { url in Self.open(file: url) }
@@ -51,7 +57,12 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         didSet {
             guard let document = document as? Document, document !== oldValue else { return }
             bridge.load(document.text, directory: document.fileURL?.deletingLastPathComponent())
+            showSaveLabel(document.saveLabel)
         }
+    }
+
+    func showSaveLabel(_ label: SaveLabel) {
+        saveStatus.show(label)
     }
 
     override func windowDidLoad() {
@@ -299,5 +310,43 @@ final class FindBar: NSView, NSSearchFieldDelegate {
 
     @objc private func close() {
         onClose?()
+    }
+}
+
+/// The save status at the right of the title bar: "Saving…" while changes
+/// are on their way to disk, "Saved" briefly once they are, and "Not Saved"
+/// (with the reason as a tooltip) if saving failed.
+@MainActor
+final class SaveStatusView: NSView {
+    private let field = NSTextField(labelWithString: "")
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 90, height: 22))
+        field.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        field.alignment = .right
+        field.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(field)
+        NSLayoutConstraint.activate([
+            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            field.leadingAnchor.constraint(equalTo: leadingAnchor),
+            field.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        alphaValue = 0
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ label: SaveLabel) {
+        if label != .none {
+            field.stringValue = label.text
+            field.textColor = label.detail == nil ? .secondaryLabelColor : .systemRed
+        }
+        field.toolTip = label.detail
+        setAccessibilityLabel(label.text)
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = label == .none ? 0.4 : 0.15
+            animator().alphaValue = label == .none ? 0 : 1
+        }
     }
 }
