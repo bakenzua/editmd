@@ -80,9 +80,11 @@ struct SelfTest {
 
     /// Autosave, and another program editing the file while it is open.
     private mutating func coEditing(in folder: URL) async throws {
-        let file = folder.appending(path: "selftest-coedit.md")
+        let scratch = folder.appending(path: "selftest-coedit")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "coedit.md")
         try "# Title\n\nFirst paragraph.\n\nSecond paragraph.\n".write(to: file, atomically: true, encoding: .utf8)
-        defer { try? FileManager.default.removeItem(at: file) }
         let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
         document.makeWindowControllers()
         let page = (document.windowControllers.first as! EditorWindowController).bridge.webView
@@ -115,13 +117,29 @@ struct SelfTest {
         try await until("label hidden") { document.saveLabel == .none }
         check(document.saveLabel == .none, "and the label goes away")
 
+        // A save that fails says so, and the next edit tries again.
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: scratch.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path) }
+        try await type("Unsaved ", intoFirst: "h1", page)
+        try await until("failure shown") { if case .failed = document.saveLabel { true } else { false } }
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path)
+        if case .failed(let reason) = document.saveLabel {
+            check(!reason.isEmpty, "a failed save shows \"\(document.saveLabel.text)\" with the reason")
+        } else {
+            check(false, "a failed save shows Not Saved")
+        }
+        try await type("Retried ", intoFirst: "h1", page)
+        try await until("retry saved") { try onDisk().hasPrefix("# Retried Unsaved My Title") }
+        try await until("label cleared") { document.saveLabel == .saved || document.saveLabel == .none }
+        check(try onDisk().hasPrefix("# Retried Unsaved My Title"), "the next edit saves again")
+
         // Closing with an unsaved edit saves it rather than asking.
         try await type("Closing ", intoFirst: "h1", page)
         try await until("edit reported") { document.isDocumentEdited }
         let answer = CloseAnswer()
         document.canClose(withDelegate: answer, shouldClose: #selector(CloseAnswer.document(_:shouldClose:contextInfo:)), contextInfo: nil)
         try await until("close answered") { answer.shouldClose != nil }
-        check(answer.shouldClose == true && (try onDisk()).hasPrefix("# Closing My Title"), "closing saves unsaved edits")
+        check(answer.shouldClose == true && (try onDisk()).hasPrefix("# Closing Retried"), "closing saves unsaved edits")
         document.close()
     }
 
