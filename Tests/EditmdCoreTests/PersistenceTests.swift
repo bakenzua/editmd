@@ -189,7 +189,7 @@ struct Simulation {
         if sim.saved != sim.version {
             #expect(sim.lastLabel == .failed("disk full"), "seed \(seed): unsaved but label \(sim.lastLabel)")
         } else {
-            #expect(sim.lastLabel == .none || sim.lastLabel == .failed("disk full"))
+            #expect(sim.lastLabel == .none, "seed \(seed): saved but label \(sim.lastLabel)")
         }
     }
 
@@ -235,6 +235,26 @@ struct Simulation {
         #expect(failed.label == .failed("nope"))
         #expect(failed.wake == nil)
         #expect(p.handle(.changed(dirty: true), at: 3).wake == 4)
+    }
+
+    @Test func undoingBackToTheFileClearsAFailure() {
+        var p = Persistence()
+        _ = p.handle(.autosaves(true), at: 0)
+        _ = p.handle(.changed(dirty: true), at: 0)
+        _ = p.handle(.tick, at: 1)
+        _ = p.handle(.saveStarted, at: 1)
+        _ = p.handle(.saveFinished(error: "nope"), at: 1.1)
+        #expect(p.handle(.changed(dirty: false), at: 2).label == .none)
+    }
+
+    @Test func aRetryShowsSavingNotTheOldFailure() {
+        var p = Persistence()
+        _ = p.handle(.autosaves(true), at: 0)
+        _ = p.handle(.changed(dirty: true), at: 0)
+        _ = p.handle(.tick, at: 1)
+        _ = p.handle(.saveStarted, at: 1)
+        _ = p.handle(.saveFinished(error: "nope"), at: 1.1)
+        #expect(p.handle(.saveStarted, at: 2).label == .saving)
     }
 
     @Test func labelText() {

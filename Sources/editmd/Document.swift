@@ -83,10 +83,13 @@ final class Document: NSDocument {
         let tracked = saveOperation != .saveToOperation
         if tracked { send(.saveStarted) }
         Task { @MainActor in
-            var error: (any Error)?
-            for _ in 1...3 {
-                error = await saveOnce(editor, to: url, ofType: typeName, for: saveOperation, markSaved: tracked)
-                if !(error is ChangedOnDisk) { break }
+            let error = await serially { [self] in
+                var error: (any Error)?
+                for _ in 1...3 {
+                    error = await saveOnce(editor, to: url, ofType: typeName, for: saveOperation, markSaved: tracked)
+                    if !(error is ChangedOnDisk) { break }
+                }
+                return error
             }
             if tracked { send(.saveFinished(error: error?.localizedDescription)) }
             completionHandler(error)
@@ -121,6 +124,20 @@ final class Document: NSDocument {
             editor.bridge.markSaved(markdown)
         }
         return error
+    }
+
+    /// Saves and disk checks run one at a time, in order: each reads or
+    /// writes the file and the page's baseline, and must find them settled.
+    private var fileWork: Task<Void, Never>?
+
+    private func serially<T>(_ operation: @escaping @MainActor () async -> T) async -> T {
+        let previous = fileWork
+        let task = Task { @MainActor in
+            await previous?.value
+            return await operation()
+        }
+        fileWork = Task { _ = await task.value }
+        return await task.value
     }
 
     /// What the file held when the save in progress took its markdown.
@@ -237,7 +254,9 @@ final class Document: NSDocument {
         }
         if decision.checkDisk {
             Task { @MainActor in
-                do { try await mergeFromDisk() } catch { NSLog("editmd: could not merge changes from disk: %@", String(describing: error)) }
+                await serially { [self] in
+                    do { try await mergeFromDisk() } catch { NSLog("editmd: could not merge changes from disk: %@", String(describing: error)) }
+                }
                 send(.diskChecked)
             }
         }

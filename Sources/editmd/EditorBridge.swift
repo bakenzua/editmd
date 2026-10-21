@@ -53,7 +53,7 @@ final class EditorBridge: NSObject {
     /// The document as markdown, ready to write to disk.
     func markdown() async throws -> String {
         guard ready else { return lastLoad?.text ?? "" }
-        return try await webView.callAsyncJavaScript("return editmd.getMarkdown()", contentWorld: .page) as? String ?? ""
+        return try await webView.callAsyncJavaScript("return await editmd.getMarkdown()", contentWorld: .page) as? String ?? ""
     }
 
     /// Serialize the content even if it is unchanged (used for checks).

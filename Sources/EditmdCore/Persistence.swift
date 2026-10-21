@@ -86,7 +86,9 @@ public struct Persistence: Sendable {
                 lastChange = now
                 firstUnsaved = firstUnsaved ?? now
             } else {
+                // Nothing left to save, so no failure left to report.
                 firstUnsaved = nil
+                failure = nil
             }
         case .saveStarted:
             saveRequested = false
@@ -142,8 +144,9 @@ public struct Persistence: Sendable {
 
     public func label(at now: TimeInterval) -> SaveLabel {
         guard autosaves else { return .none }
+        if saving > 0 || saveRequested { return .saving }
         if let failure { return .failed(failure.message) }
-        if dirty || saving > 0 || saveRequested { return .saving }
+        if dirty { return .saving }
         if let savedAt, now < savedAt + policy.savedVisible { return .saved }
         return .none
     }

@@ -100,6 +100,9 @@ const history: Record<"undo" | "redo", Command> = { undo: undoCommand, redo: red
 
 export type CommandName = keyof typeof commands | keyof typeof history | "heading" | "link";
 
+/** `text` with LF line endings, as a textarea holds it. */
+const lf = (text: string) => text.replace(/\r\n/g, "\n");
+
 /** The Yjs transaction origin for changes read from the file. */
 const DISK = "disk";
 
@@ -122,8 +125,12 @@ export class MarkdownEditor {
   private frontmatter = "";
   private crlf = false;
   private sourceMode = false;
-  /** The rich editor being set up, which merges have to wait for. */
-  private mounting: Promise<void> = Promise.resolve();
+  /**
+   * The public operations that replace content or the baseline (load, merge,
+   * getMarkdown, markSaved, toggleSource) run one at a time, in order. Each
+   * awaits a mount, and none may see the others half done.
+   */
+  private queue: Promise<unknown> = Promise.resolve();
 
   private readonly frontmatterEl: HTMLElement;
   private readonly richEl: HTMLElement;
@@ -155,14 +162,18 @@ export class MarkdownEditor {
   }
 
   /** Replace the whole document. The loaded text becomes the clean baseline. */
-  async load(text: string): Promise<void> {
+  load(text: string): Promise<void> {
+    return this.serially(() => this.loadNow(text));
+  }
+
+  private async loadNow(text: string): Promise<void> {
     this.crlf = text.includes("\r\n");
     this.baseline = { text, frontmatter: "", doc: null, state: null };
     this.pendingSave = null;
     if (this.sourceMode) {
-      this.sourceEl.value = text;
+      this.sourceEl.value = lf(text);
     } else {
-      await this.mount(text);
+      await this.mountRich(text);
     }
     this.report();
   }
@@ -172,11 +183,15 @@ export class MarkdownEditor {
    * merged into the document, keeping any unsaved edits, and `text` becomes
    * the clean baseline.
    */
-  async merge(text: string): Promise<void> {
-    await this.mounting;
+  merge(text: string): Promise<void> {
+    return this.serially(() => this.mergeNow(text));
+  }
+
+  private mergeNow(text: string): void {
     if (text === this.baseline.text) return;
     if (this.sourceMode) {
-      const merged = mergeText(this.baseline.text, this.sourceEl.value, text, this.sourceEl.selectionStart);
+      // In LF, as WebKit's textarea normalizes line endings.
+      const merged = mergeText(lf(this.baseline.text), this.sourceEl.value, lf(text), this.sourceEl.selectionStart);
       this.baseline = { text, frontmatter: "", doc: null, state: null };
       this.crlf = text.includes("\r\n");
       if (merged.text !== this.sourceEl.value) {
@@ -200,17 +215,23 @@ export class MarkdownEditor {
    * The document as markdown. Returns the original text if nothing changed.
    * Pass the result to `markSaved` once it is on disk.
    */
-  getMarkdown(): string {
-    const baseline = this.isDirty() ? this.capture() : this.baseline;
-    this.pendingSave = { baseline, sourceMode: this.sourceMode };
-    return baseline.text;
+  getMarkdown(): Promise<string> {
+    return this.serially(() => {
+      const baseline = this.isDirty() ? this.capture() : this.baseline;
+      this.pendingSave = { baseline, sourceMode: this.sourceMode };
+      return baseline.text;
+    });
   }
 
   /**
    * `text`, from `getMarkdown`, is now on disk, so the content it was taken
    * from is the clean baseline. Edits made since then stay unsaved.
    */
-  async markSaved(text: string): Promise<void> {
+  markSaved(text: string): Promise<void> {
+    return this.serially(() => this.markSavedNow(text));
+  }
+
+  private async markSavedNow(text: string): Promise<void> {
     const pending = this.pendingSave;
     this.pendingSave = null;
     if (pending?.baseline.text === text && pending.sourceMode === this.sourceMode) {
@@ -220,7 +241,7 @@ export class MarkdownEditor {
       // to the other one. Source mode only needs the text; the rich editor is
       // rebuilt on top of it, with the current content as unsaved edits.
       this.baseline = { text, frontmatter: "", doc: null, state: null };
-      if (!this.sourceMode) await this.mount(this.serialize());
+      if (!this.sourceMode) await this.mountRich(this.serialize());
     }
     this.report();
   }
@@ -241,7 +262,7 @@ export class MarkdownEditor {
   }
 
   isDirty(): boolean {
-    if (this.sourceMode) return this.sourceEl.value !== this.baseline.text;
+    if (this.sourceMode) return this.sourceEl.value !== lf(this.baseline.text);
     const doc = this.currentDoc();
     if (!doc || !this.baseline.doc) return false;
     return !sameContent(doc, this.baseline.doc) || this.frontmatter !== this.baseline.frontmatter;
@@ -252,13 +273,17 @@ export class MarkdownEditor {
   }
 
   /** Swap between the rendered editor and the raw markdown text. */
-  async toggleSource(): Promise<boolean> {
+  toggleSource(): Promise<boolean> {
+    return this.serially(() => this.toggleSourceNow());
+  }
+
+  private async toggleSourceNow(): Promise<boolean> {
     if (this.sourceMode) {
       const text = this.sourceEl.value;
       this.sourceMode = false;
       this.sourceEl.hidden = true;
       this.richEl.hidden = false;
-      await this.mount(text);
+      await this.mountRich(text);
     } else {
       const text = this.isDirty() ? this.richMarkdown() : this.baseline.text;
       this.sourceMode = true;
@@ -267,7 +292,7 @@ export class MarkdownEditor {
       this.frontmatterEl.hidden = true;
       this.richEl.hidden = true;
       this.sourceEl.hidden = false;
-      this.sourceEl.value = text;
+      this.sourceEl.value = lf(text);
       this.sourceEl.setSelectionRange(0, 0);
     }
     this.report();
@@ -367,9 +392,10 @@ export class MarkdownEditor {
     }) ?? false;
   }
 
-  private mount(text: string): Promise<void> {
-    this.mounting = this.mountRich(text);
-    return this.mounting;
+  private serially<T>(operation: () => T | Promise<T>): Promise<T> {
+    const result = this.queue.then(operation);
+    this.queue = result.catch(() => {});
+    return result;
   }
 
   /**

@@ -92,30 +92,30 @@ describe("saving", () => {
     const odd = "Some  *odd*   formatting\n\n\n\n* star\n+ plus\n";
     const { ed } = await make(odd);
     expect(ed.isDirty()).toBe(false);
-    expect(ed.getMarkdown()).toBe(odd);
+    expect(await ed.getMarkdown()).toBe(odd);
   });
 
   test("an edited document saves as markdown", async () => {
     const { ed, type } = await make("# Title\n\nBody.\n");
     type("New ", 1);
     expect(ed.isDirty()).toBe(true);
-    expect(ed.getMarkdown()).toBe("# New Title\n\nBody.\n");
+    expect(await ed.getMarkdown()).toBe("# New Title\n\nBody.\n");
   });
 
   test("CRLF files keep their line endings", async () => {
     const { ed, type } = await make("# Title\r\n\r\nBody.\r\n");
     type("X", 1);
-    expect(ed.getMarkdown()).toBe("# XTitle\r\n\r\nBody.\r\n");
+    expect(await ed.getMarkdown()).toBe("# XTitle\r\n\r\nBody.\r\n");
   });
 
   test("markSaved makes the current content the clean baseline", async () => {
     const { ed, type, events } = await make("Hello\n");
     type("Oh, ", 1);
-    const saved = ed.getMarkdown();
+    const saved = (await ed.getMarkdown());
     await ed.markSaved(saved);
     expect(ed.isDirty()).toBe(false);
     expect(events.at(-1)).toBe(false);
-    expect(ed.getMarkdown()).toBe(saved);
+    expect(await ed.getMarkdown()).toBe(saved);
   });
 });
 
@@ -137,7 +137,7 @@ describe("dirty tracking", () => {
     fm.textContent = "---\ntitle: Changed\n---\n";
     fm.dispatchEvent(new Event("input"));
     expect(ed.isDirty()).toBe(true);
-    expect(ed.getMarkdown().startsWith("---\ntitle: Changed\n---\n\n# Heading one")).toBe(true);
+    expect((await ed.getMarkdown()).startsWith("---\ntitle: Changed\n---\n\n# Heading one")).toBe(true);
   });
 });
 
@@ -151,7 +151,7 @@ describe("source mode", () => {
     ta.value = "# Title\n\n**more**\n";
     ta.dispatchEvent(new Event("input"));
     expect(ed.isDirty()).toBe(true);
-    expect(ed.getMarkdown()).toBe("# Title\n\n**more**\n");
+    expect(await ed.getMarkdown()).toBe("# Title\n\n**more**\n");
     expect(await ed.toggleSource()).toBe(false);
     expect(root.querySelector("strong")?.textContent).toBe("more");
     expect(ed.isDirty()).toBe(true);
@@ -162,7 +162,7 @@ describe("source mode", () => {
     await ed.toggleSource();
     await ed.toggleSource();
     expect(ed.isDirty()).toBe(false);
-    expect(ed.getMarkdown()).toBe(sample);
+    expect(await ed.getMarkdown()).toBe(sample);
   });
 });
 
@@ -171,30 +171,30 @@ describe("commands", () => {
     const { ed, select } = await make("make me bold\n");
     select(9, 13);
     expect(ed.run("bold")).toBe(true);
-    expect(ed.getMarkdown()).toBe("make me **bold**\n");
+    expect(await ed.getMarkdown()).toBe("make me **bold**\n");
   });
 
   test("heading levels", async () => {
     const { ed, select } = await make("title\n");
     select(2, 2);
     ed.run("heading", 2);
-    expect(ed.getMarkdown()).toBe("## title\n");
+    expect(await ed.getMarkdown()).toBe("## title\n");
     ed.run("paragraph");
-    expect(ed.getMarkdown()).toBe("title\n");
+    expect(await ed.getMarkdown()).toBe("title\n");
   });
 
   test("link: add to a selection, edit, and remove", async () => {
     const { ed, select } = await make("see docs here\n");
     select(5, 9);
     ed.run("link", "https://a.example");
-    expect(ed.getMarkdown()).toBe("see [docs](https://a.example) here\n");
+    expect(await ed.getMarkdown()).toBe("see [docs](https://a.example) here\n");
     select(6, 6);
     expect(ed.selectedLink()).toBe("https://a.example");
     ed.run("link", "https://b.example");
-    expect(ed.getMarkdown()).toBe("see [docs](https://b.example) here\n");
+    expect(await ed.getMarkdown()).toBe("see [docs](https://b.example) here\n");
     select(6, 6);
     ed.run("link", "");
-    expect(ed.getMarkdown()).toBe("see docs here\n");
+    expect(await ed.getMarkdown()).toBe("see docs here\n");
   });
 
   test("clicking a task's checkbox gutter toggles it", async () => {
@@ -205,7 +205,7 @@ describe("commands", () => {
     li.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 40 }));
     expect(ed.isDirty()).toBe(false);
     li.dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: 10 }));
-    expect(ed.getMarkdown()).toBe("- [x] todo\n");
+    expect(await ed.getMarkdown()).toBe("- [x] todo\n");
   });
 
   test("cmd-click on a link asks the host to open it", async () => {

@@ -117,6 +117,18 @@ struct SelfTest {
         try await until("label hidden") { document.saveLabel == .none }
         check(document.saveLabel == .none, "and the label goes away")
 
+        // Two saves at once (Cmd-S during an autosave) take turns.
+        try await type("Twice ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        async let first: Void = Self.save(document, to: file)
+        async let second: Void = Self.save(document, to: file)
+        _ = try await (first, second)
+        check(try onDisk().hasPrefix("# Twice My Title") && !document.isDocumentEdited, "overlapping saves both succeed")
+        (document.windowControllers.first as! EditorWindowController).undoEdit(nil)
+        try await until("undo after saves") { try await shown().hasPrefix("My Title") }
+        check(try await shown().hasPrefix("My Title"), "and keep undo history")
+        try await until("undo saved") { try onDisk().hasPrefix("# My Title") }
+
         // A save that fails says so, and the next edit tries again.
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: scratch.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path) }
@@ -160,8 +172,12 @@ struct SelfTest {
     }
 
     private func save(_ document: Document) async throws {
+        try await Self.save(document, to: url)
+    }
+
+    private static func save(_ document: Document, to target: URL) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            document.save(to: url, ofType: document.fileType!, for: .saveOperation) { error in
+            document.save(to: target, ofType: document.fileType!, for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
             }
         }

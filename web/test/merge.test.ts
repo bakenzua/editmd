@@ -35,7 +35,7 @@ describe("merging changes from disk", () => {
     const next = "# Title\n\nBody,  *edited*  elsewhere.\n\n* star\n";
     await ed.merge(next);
     expect(ed.isDirty()).toBe(false);
-    expect(ed.getMarkdown()).toBe(next);
+    expect(await ed.getMarkdown()).toBe(next);
   });
 
   test("unsaved edits survive, and the other side's edits arrive", async () => {
@@ -114,13 +114,13 @@ describe("merging changes from disk", () => {
     expect(ed.isDirty()).toBe(true);
     expect(await ed.toggleSource()).toBe(false);
     await ed.merge("zero\n\none\n\ntwo\n\nthree\n");
-    expect(ed.getMarkdown()).toBe("zero\n\none\n\ntwo!\n\nthree\n");
+    expect(await ed.getMarkdown()).toBe("zero\n\none\n\ntwo!\n\nthree\n");
   });
 
   test("edits made while a save is in flight stay unsaved", async () => {
     const { ed, type, markdown } = await make("one\n\ntwo\n\nthree\n");
     type("A", 1);
-    const saved = ed.getMarkdown();
+    const saved = (await ed.getMarkdown());
     type("B", 1);
     await ed.markSaved(saved);
     expect(ed.isDirty()).toBe(true);
@@ -174,7 +174,7 @@ async function runModel(initial: string[], steps: Step[]) {
 
   for (const s of steps) {
     if (s.kind === "save") {
-      await ed.markSaved(ed.getMarkdown());
+      await ed.markSaved(await ed.getMarkdown());
       disk = editor.slice();
       touched = new Set();
     } else if (s.kind === "user") {
@@ -205,7 +205,7 @@ async function runModel(initial: string[], steps: Step[]) {
     }
     expect(markdown()).toBe(render(editor));
     expect(ed.isDirty()).toBe(render(editor) !== render(disk));
-    if (!ed.isDirty()) expect(ed.getMarkdown()).toBe(render(disk));
+    if (!ed.isDirty()) expect(await ed.getMarkdown()).toBe(render(disk));
   }
   return { ...env, disk: render(disk) };
 }
@@ -279,7 +279,7 @@ describe("timing", () => {
     const loading = ed.load("one\n");
     const merging = ed.merge("one\n\ntwo\n");
     await Promise.all([loading, merging]);
-    expect(ed.getMarkdown()).toBe("one\n\ntwo\n");
+    expect(await ed.getMarkdown()).toBe("one\n\ntwo\n");
     expect(ed.isDirty()).toBe(false);
   });
 });
@@ -295,14 +295,67 @@ describe("switching views while saving", () => {
     } else {
       type("!", 4);
     }
-    const saved = ed.getMarkdown();
+    const saved = (await ed.getMarkdown());
     await ed.toggleSource();
     await ed.markSaved(saved);
     expect(ed.isDirty()).toBe(false);
     await ed.merge(saved.replace("two", "two, theirs"));
-    expect(ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n");
+    expect(await ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n");
     await ed.toggleSource();
     await ed.merge("one!\n\ntwo, theirs\n\nthree\n");
-    expect(ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n\nthree\n");
+    expect(await ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n\nthree\n");
+  });
+});
+
+describe("overlapping calls run in order", () => {
+  test("switching to the rendered view while a save from source mode completes", async () => {
+    const { ed, root } = await make("one\n\ntwo\n");
+    await ed.toggleSource();
+    const ta = root.querySelector("textarea") as HTMLTextAreaElement;
+    ta.value = "one!\n\ntwo\n";
+    ta.dispatchEvent(new Event("input"));
+    const saving = ed.getMarkdown();
+    const toggling = ed.toggleSource();
+    const saved = await saving;
+    await Promise.all([toggling, ed.markSaved(saved)]);
+    expect((ed as any).serialize()).toBe("one!\n\ntwo\n");
+    expect(root.querySelectorAll(".ProseMirror").length).toBe(1);
+    expect(ed.isDirty()).toBe(false);
+  });
+
+  test("a save taken while the rendered view mounts keeps a working baseline", async () => {
+    const { ed, root, view } = await make("one\n\ntwo\n");
+    await ed.toggleSource();
+    const toggling = ed.toggleSource();
+    const saved = await ed.getMarkdown();
+    await toggling;
+    await ed.markSaved(saved);
+    view().dispatch(view().state.tr.insertText("x", 1));
+    expect(ed.isDirty()).toBe(true);
+    await ed.merge("one\n\ntwo, theirs\n");
+    expect(await ed.getMarkdown()).toBe("xone\n\ntwo, theirs\n");
+    expect(root.querySelectorAll(".ProseMirror").length).toBe(1);
+  });
+
+  test("rapid view switches leave one editor", async () => {
+    const { ed, root } = await make("one\n");
+    await Promise.all([ed.toggleSource(), ed.toggleSource(), ed.toggleSource(), ed.toggleSource()]);
+    expect(root.querySelectorAll(".ProseMirror").length).toBe(1);
+    expect(await ed.getMarkdown()).toBe("one\n");
+  });
+});
+
+describe("CRLF in source mode", () => {
+  test("shows LF, stays clean, merges by line and saves CRLF", async () => {
+    const { ed, root } = await make("a\r\nb\r\nc\r\n");
+    await ed.toggleSource();
+    const ta = root.querySelector("textarea") as HTMLTextAreaElement;
+    expect(ta.value).toBe("a\nb\nc\n");
+    expect(ed.isDirty()).toBe(false);
+    ta.value = "A\nb\nc\n";
+    ta.dispatchEvent(new Event("input"));
+    await ed.merge("a\r\nb\r\nC\r\n");
+    expect(ta.value).toBe("A\nb\nC\n");
+    expect(await ed.getMarkdown()).toBe("A\r\nb\r\nC\r\n");
   });
 });
