@@ -118,7 +118,7 @@ export class MarkdownEditor {
   private ydoc: Y.Doc | null = null;
   private baseline: Baseline = { text: "", frontmatter: "", doc: null, state: null };
   /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
-  private pendingSave: Baseline | null = null;
+  private pendingSave: { baseline: Baseline; sourceMode: boolean } | null = null;
   private frontmatter = "";
   private crlf = false;
   private sourceMode = false;
@@ -201,17 +201,27 @@ export class MarkdownEditor {
    * Pass the result to `markSaved` once it is on disk.
    */
   getMarkdown(): string {
-    this.pendingSave = this.isDirty() ? this.capture() : this.baseline;
-    return this.pendingSave.text;
+    const baseline = this.isDirty() ? this.capture() : this.baseline;
+    this.pendingSave = { baseline, sourceMode: this.sourceMode };
+    return baseline.text;
   }
 
   /**
    * `text`, from `getMarkdown`, is now on disk, so the content it was taken
    * from is the clean baseline. Edits made since then stay unsaved.
    */
-  markSaved(text: string): void {
-    this.baseline = this.pendingSave?.text === text ? this.pendingSave : { ...this.capture(), text };
+  async markSaved(text: string): Promise<void> {
+    const pending = this.pendingSave;
     this.pendingSave = null;
+    if (pending?.baseline.text === text && pending.sourceMode === this.sourceMode) {
+      this.baseline = pending.baseline;
+    } else {
+      // The view changed mode while saving, so the captured baseline belongs
+      // to the other one. Source mode only needs the text; the rich editor is
+      // rebuilt on top of it, with the current content as unsaved edits.
+      this.baseline = { text, frontmatter: "", doc: null, state: null };
+      if (!this.sourceMode) await this.mount(this.serialize());
+    }
     this.report();
   }
 

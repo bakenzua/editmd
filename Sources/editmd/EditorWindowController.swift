@@ -340,7 +340,7 @@ final class SaveStatusView: NSView {
     func show(_ label: SaveLabel) {
         if label != .none {
             field.stringValue = label.text
-            field.textColor = label.detail == nil ? .secondaryLabelColor : .systemRed
+            if case .failed = label { field.textColor = .systemRed } else { field.textColor = .secondaryLabelColor }
         }
         field.toolTip = label.detail
         setAccessibilityLabel(label.text)

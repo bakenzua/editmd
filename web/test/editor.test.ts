@@ -112,7 +112,7 @@ describe("saving", () => {
     const { ed, type, events } = await make("Hello\n");
     type("Oh, ", 1);
     const saved = ed.getMarkdown();
-    ed.markSaved(saved);
+    await ed.markSaved(saved);
     expect(ed.isDirty()).toBe(false);
     expect(events.at(-1)).toBe(false);
     expect(ed.getMarkdown()).toBe(saved);

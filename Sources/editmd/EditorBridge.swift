@@ -70,7 +70,7 @@ final class EditorBridge: NSObject {
     }
 
     func markSaved(_ text: String) {
-        call("editmd.markSaved(text)", ["text": text])
+        call("await editmd.markSaved(text)", ["text": text])
     }
 
     func run(_ command: String, _ argument: Any? = nil) {

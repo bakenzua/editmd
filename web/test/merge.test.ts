@@ -122,7 +122,7 @@ describe("merging changes from disk", () => {
     type("A", 1);
     const saved = ed.getMarkdown();
     type("B", 1);
-    ed.markSaved(saved);
+    await ed.markSaved(saved);
     expect(ed.isDirty()).toBe(true);
     // The agent edits the file as saved, which lacks B; B must not be taken as deleted.
     await ed.merge(saved.replace("three", "three, theirs"));
@@ -174,7 +174,7 @@ async function runModel(initial: string[], steps: Step[]) {
 
   for (const s of steps) {
     if (s.kind === "save") {
-      ed.markSaved(ed.getMarkdown());
+      await ed.markSaved(ed.getMarkdown());
       disk = editor.slice();
       touched = new Set();
     } else if (s.kind === "user") {
@@ -281,5 +281,28 @@ describe("timing", () => {
     await Promise.all([loading, merging]);
     expect(ed.getMarkdown()).toBe("one\n\ntwo\n");
     expect(ed.isDirty()).toBe(false);
+  });
+});
+
+describe("switching views while saving", () => {
+  test.each([false, true])("starting in source mode: %p", async (startInSource) => {
+    const { ed, root, type } = await make("one\n\ntwo\n");
+    if (startInSource) await ed.toggleSource();
+    if (startInSource) {
+      const ta = root.querySelector("textarea") as HTMLTextAreaElement;
+      ta.value = "one!\n\ntwo\n";
+      ta.dispatchEvent(new Event("input"));
+    } else {
+      type("!", 4);
+    }
+    const saved = ed.getMarkdown();
+    await ed.toggleSource();
+    await ed.markSaved(saved);
+    expect(ed.isDirty()).toBe(false);
+    await ed.merge(saved.replace("two", "two, theirs"));
+    expect(ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n");
+    await ed.toggleSource();
+    await ed.merge("one!\n\ntwo, theirs\n\nthree\n");
+    expect(ed.getMarkdown()).toBe("one!\n\ntwo, theirs\n\nthree\n");
   });
 });
