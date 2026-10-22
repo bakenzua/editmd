@@ -11,6 +11,8 @@ final class EditorBridge: NSObject {
     /// once it matches the last load or save again, for example after
     /// undoing every edit.
     var onChange: ((Bool) -> Void)?
+    /// Called with every link the page asks to open or WebKit tries to
+    /// follow, with `editmd://file/` URLs turned back into file URLs.
     var onOpenLink: ((URL) -> Void)?
     var onOpenFile: ((URL) -> Void)?
     /// Called when the page's web content process dies. The page reloads
@@ -167,11 +169,7 @@ final class EditorBridge: NSObject {
     }
 
     private func openLink(_ url: URL) {
-        if let file = AssetSchemeHandler.fileURL(for: url) {
-            onOpenFile?(file)
-        } else {
-            onOpenLink?(url)
-        }
+        onOpenLink?(AssetSchemeHandler.fileURL(for: url) ?? url)
     }
 }
 
@@ -188,7 +186,7 @@ extension EditorBridge: WKNavigationDelegate {
             return
         }
         decisionHandler(.cancel)
-        if url.isFileURL { onOpenFile?(url) } else { openLink(url) }
+        openLink(url)
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

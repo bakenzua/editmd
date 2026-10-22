@@ -1,6 +1,5 @@
 import AppKit
 import EditmdCore
-import UniformTypeIdentifiers
 import WebKit
 
 /// One document window: the editor page, a find bar, and the menu actions
@@ -46,8 +45,7 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         bridge.onChange = { [weak self] dirty in
             (self?.document as? Document)?.contentChanged(dirty: dirty)
         }
-        bridge.onOpenLink = { url in NSWorkspace.shared.open(url) }
-        bridge.onOpenFile = { url in Self.open(file: url) }
+        bridge.onOpenLink = { [weak self] url in LinkOpener.open(url, from: self?.window) }
         bridge.onCrash = { [weak self] in
             (self?.document as? Document)?.editorCrashed()
         }
@@ -102,18 +100,6 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
             width: size.width,
             height: size.height
         )
-    }
-
-    /// Open a linked file: text documents in editmd, anything else in its app.
-    private static func open(file url: URL) {
-        let type = UTType(filenameExtension: url.pathExtension)
-        if let type, type.conforms(to: .text) || type.identifier == "net.daringfireball.markdown" {
-            NSDocumentController.shared.openDocument(withContentsOf: url, display: true) { _, _, error in
-                if let error { NSApp.presentError(error) }
-            }
-        } else {
-            NSWorkspace.shared.open(url)
-        }
     }
 
     // MARK: Formatting

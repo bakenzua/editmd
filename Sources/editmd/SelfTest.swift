@@ -67,6 +67,7 @@ struct SelfTest {
         try await coEditing(in: url.deletingLastPathComponent())
         try await fileFormats(in: url.deletingLastPathComponent())
         try await crashRecovery(in: url.deletingLastPathComponent())
+        try await links(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -279,6 +280,78 @@ struct SelfTest {
         }
         kill(pid, SIGKILL)
         try await until("page gone") { (page.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value != pid }
+    }
+
+    /// Every way a link leaves the page reaches `LinkPolicy` as the file or
+    /// URL it names, so nothing it points at gets launched.
+    private mutating func links(in folder: URL) async throws {
+        let scratch = folder.appending(path: "selftest-links")
+        let app = scratch.appending(path: "tools/Tool.app/Contents/MacOS")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "links.md")
+        try """
+            # Links
+
+            [app](tools/Tool.app) [doc](other%20notes.md) [loc](x.fileloc) [web](https://example.com) [tel](tel:+15551234)
+
+            """.write(to: file, atomically: true, encoding: .utf8)
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let editor = document.windowControllers.first as! EditorWindowController
+        let page = editor.bridge.webView
+        var opened: [URL] = []
+        editor.bridge.onOpenLink = { opened.append($0) }
+        try await until("links rendered") { try await js(page, "return document.querySelectorAll('.ProseMirror a').length") as? Int == 5 }
+
+        let clickAll = """
+            for (const a of document.querySelectorAll('.ProseMirror a'))
+              a.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+            return true
+            """
+        try await js(page, clickAll)
+        try await until("links opened") { opened.count == 5 }
+        let root = scratch.resolvingSymlinksInPath().path
+        check(opened.map(Self.decision) == [
+            "reveal \(root)/tools/Tool.app",
+            "edit \(root)/other notes.md",
+            "reveal \(root)/x.fileloc",
+            "open https://example.com/",
+            "ask tel:+15551234",
+        ], "cmd-clicked links reveal apps and other files, and ask about other schemes (\(opened))")
+
+        // Links WebKit tries to follow itself go through the same policy.
+        for (target, expected) in [
+            ("editmd://file/Applications/Calculator.app", "reveal /Applications/Calculator.app"),
+            ("x-custom://do?thing=1", "ask x-custom://do?thing=1"),
+        ] {
+            opened = []
+            try await js(page, "location.href = \(String(reflecting: target)); return true")
+            try await until("navigation to \(target) caught") { !opened.isEmpty }
+            check(opened.map(Self.decision) == [expected], "following \(target) is caught (\(opened))")
+        }
+        document.close()
+
+        // An untitled document has no folder, so relative links lead nowhere.
+        let untitled = EditorWindowController()
+        opened = []
+        untitled.bridge.onOpenLink = { opened.append($0) }
+        try await untitled.bridge.loadAndWait("[app](tools/Tool.app)\n", directory: nil)
+        try await js(untitled.bridge.webView, clickAll)
+        try await until("untitled link opened") { !opened.isEmpty }
+        check(opened.map(Self.decision) == ["ignore"], "relative links in an untitled document do nothing (\(opened))")
+    }
+
+    /// `LinkPolicy`'s action for `url`, with file paths resolved for comparison.
+    private static func decision(_ url: URL) -> String {
+        let path = { (url: URL) in url.resolvingSymlinksInPath().path }
+        switch LinkPolicy.action(for: url) {
+        case .openExternally(let url): return "open \(url.absoluteString)"
+        case .openInEditor(let url): return "edit \(path(url))"
+        case .reveal(let url): return "reveal \(path(url))"
+        case .confirm(let url): return "ask \(url.absoluteString)"
+        case .ignore: return "ignore"
+        }
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {
