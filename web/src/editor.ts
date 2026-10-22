@@ -57,8 +57,9 @@ import { commonmarkWithAnchors } from "./anchors";
 import { diagrams } from "./diagrams";
 import { remoteImages } from "./remote";
 import { configureBlocks } from "./markdown/blocks";
-import { links, withoutInlineLinks } from "./markdown/links";
-import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
+import { hasDefinitions, links, withoutInlineLinks } from "./markdown/links";
+import { joinFrontmatter, sameContent, splitFrontmatter, type Matches } from "./doc";
+import { BlockSerializer } from "./serialize";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
 export { splitFrontmatter } from "./doc";
@@ -119,6 +120,9 @@ type Baseline = { text: string; frontmatter: string; doc: ProseNode | null; stat
 export class MarkdownEditor {
   private editor: Editor | null = null;
   private ydoc: Y.Doc | null = null;
+  private serializer: BlockSerializer | null = null;
+  /** Blocks known to match the baseline's, so dirty checks skip them. */
+  private readonly matches: Matches = new WeakMap();
   private baseline: Baseline = { text: "", frontmatter: "", doc: null, state: null };
   /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
   private pendingSave: { baseline: Baseline; sourceMode: boolean } | null = null;
@@ -264,7 +268,7 @@ export class MarkdownEditor {
     if (this.sourceMode) return this.sourceEl.value !== this.baseline.text;
     const doc = this.currentDoc();
     if (!doc || !this.baseline.doc) return false;
-    return !sameContent(doc, this.baseline.doc) || this.frontmatter !== this.baseline.frontmatter;
+    return this.frontmatter !== this.baseline.frontmatter || !sameContent(doc, this.baseline.doc, this.matches);
   }
 
   isSourceMode(): boolean {
@@ -451,6 +455,9 @@ export class MarkdownEditor {
       .use(changeReporter)
       .create();
     this.editor = editor;
+    this.serializer = new BlockSerializer(editor.action((ctx) => ctx.get(serializerCtx)), {
+      independent: (doc) => !hasDefinitions(doc),
+    });
 
     // The baseline parsed by *this* editor's schema, so that toggling modes
     // and undoing back still compare equal.
@@ -497,6 +504,7 @@ export class MarkdownEditor {
     if (!this.editor) return;
     void this.editor.destroy();
     this.editor = null;
+    this.serializer = null;
     this.ydoc?.destroy();
     this.ydoc = null;
     this.richEl.replaceChildren();
@@ -533,9 +541,8 @@ export class MarkdownEditor {
   }
 
   private richMarkdown(): string {
-    const body = this.editor?.action((ctx) =>
-      ctx.get(serializerCtx)(ctx.get(editorViewCtx).state.doc),
-    ) ?? "";
+    const doc = this.currentDoc();
+    const body = doc && this.serializer ? this.serializer.markdown(doc) : "";
     return joinFrontmatter(this.frontmatter, body);
   }
 

@@ -113,8 +113,10 @@ export const emptyLinkSchema = $nodeSchema("empty_link", () => ({
   },
 }));
 
+const DEFINITION = "definition";
+
 /** `[label]: url "title"`, shown as the source line it is. */
-export const definitionSchema = $nodeSchema("definition", () => ({
+export const definitionSchema = $nodeSchema(DEFINITION, () => ({
   group: "block",
   atom: true,
   selectable: true,
@@ -284,6 +286,21 @@ const serializer: MilkdownPlugin = (ctx: Ctx) => async () => {
   await ctx.wait(SerializerReady);
   ctx.set(serializerCtx, createSerializer(ctx.get(schemaCtx), ctx.get(remarkCtx)));
 };
+
+/**
+ * Whether `doc` holds a link reference definition. References settle against
+ * every definition in the document, and neighbouring definitions are written
+ * with no blank line between them, so where there are any, its blocks can't
+ * be written one part at a time.
+ */
+export function hasDefinitions(doc: ProseNode): boolean {
+  let found = false;
+  doc.descendants((node) => {
+    if (node.type.name === DEFINITION) found = true;
+    return !found && !node.isTextblock;
+  });
+  return found;
+}
 
 /** `preset` without remark-inline-links, which would inline every reference. */
 export function withoutInlineLinks(preset: MilkdownPlugin[]): MilkdownPlugin[] {

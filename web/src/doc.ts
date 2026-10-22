@@ -19,11 +19,18 @@ export function joinFrontmatter(frontmatter: string, body: string): string {
 }
 
 /**
+ * Pairs of nodes already found equal, keyed by the first. Nodes never change,
+ * so a pair that matched once always will: comparing an edited document with
+ * the same baseline again only walks the nodes the edit replaced.
+ */
+export type Matches = WeakMap<ProseNode, ProseNode>;
+
+/**
  * Document equality for dirty tracking. Ignores what the editor derives on its
  * own: generated heading ids, and the empty paragraph the trailing plugin
  * appends after a final table or code block.
  */
-export function sameContent(a: ProseNode, b: ProseNode): boolean {
+export function sameContent(a: ProseNode, b: ProseNode, matches?: Matches): boolean {
   const children = (n: ProseNode) => {
     const nodes = childrenOf(n);
     const last = nodes.at(-1);
@@ -32,7 +39,7 @@ export function sameContent(a: ProseNode, b: ProseNode): boolean {
   };
   const xs = children(a);
   const ys = children(b);
-  return xs.length === ys.length && xs.every((child, i) => sameNode(child, ys[i]!));
+  return xs.length === ys.length && xs.every((child, i) => sameNode(child, ys[i]!, matches));
 }
 
 /**
@@ -41,7 +48,8 @@ export function sameContent(a: ProseNode, b: ProseNode): boolean {
  * from it has none, and the ones that matter are copied into an attribute
  * (see `markdown/inline.ts`).
  */
-export function sameNode(a: ProseNode, b: ProseNode): boolean {
+export function sameNode(a: ProseNode, b: ProseNode, matches?: Matches): boolean {
+  if (a === b || matches?.get(a) === b) return true;
   if (a.type !== b.type) return false;
   if (a.isText) return a.text === b.text && Mark.sameSet(a.marks, b.marks);
   const { id: _a, ...attrsA } = a.attrs;
@@ -49,7 +57,8 @@ export function sameNode(a: ProseNode, b: ProseNode): boolean {
   if (a.type.name !== "heading" && a.attrs.id !== b.attrs.id) return false;
   if (JSON.stringify(attrsA) !== JSON.stringify(attrsB)) return false;
   if (a.childCount !== b.childCount) return false;
-  for (let i = 0; i < a.childCount; i++) if (!sameNode(a.child(i), b.child(i))) return false;
+  for (let i = 0; i < a.childCount; i++) if (!sameNode(a.child(i), b.child(i), matches)) return false;
+  matches?.set(a, b);
   return true;
 }
 
