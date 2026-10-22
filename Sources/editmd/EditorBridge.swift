@@ -1,11 +1,12 @@
 import AppKit
+import EditmdCore
 import WebKit
 
 /// The native half of the editor: a WKWebView running the bundled page, and
 /// typed wrappers around the `window.editmd` API it exposes.
 @MainActor
 final class EditorBridge: NSObject {
-    let webView: WKWebView
+    let webView: EditorWebView
 
     /// Called after every content change with whether it is unsaved: `false`
     /// once it matches the last load or save again, for example after
@@ -14,7 +15,6 @@ final class EditorBridge: NSObject {
     /// Called with every link the page asks to open or WebKit tries to
     /// follow, with `editmd://file/` URLs turned back into file URLs.
     var onOpenLink: ((URL) -> Void)?
-    var onOpenFile: ((URL) -> Void)?
     /// Called when the page's web content process dies. The page reloads
     /// empty, and stays without a document until the owner loads one.
     var onCrash: (() -> Void)?
@@ -37,8 +37,9 @@ final class EditorBridge: NSObject {
     override init() {
         let config = WKWebViewConfiguration()
         config.setURLSchemeHandler(AssetSchemeHandler(webRoot: Self.webRoot), forURLScheme: AssetSchemeHandler.scheme)
-        webView = WKWebView(frame: .zero, configuration: config)
+        webView = EditorWebView(frame: .zero, configuration: config)
         super.init()
+        webView.onDropFiles = { [weak self] files in self?.drop(files) }
         config.userContentController.add(WeakMessageHandler(self), name: "editmd")
         webView.navigationDelegate = self
         webView.allowsMagnification = true
@@ -129,6 +130,20 @@ final class EditorBridge: NSObject {
         remoteImagesAllowed = true
         RemoteContentBlocker.uninstall(from: webView.configuration.userContentController)
         whenReady { [self] in call("editmd.allowRemoteImages()") }
+    }
+
+    /// Files dropped on the window: images are linked where they landed,
+    /// anything else opens as a linked file would.
+    func drop(_ files: [URL]) {
+        var images: [[String: String]] = []
+        for file in files {
+            if let link = ImageLink(file: file, directory: directory) {
+                images.append(["src": link.source, "alt": link.alt])
+            } else {
+                onOpenLink?(file)
+            }
+        }
+        if !images.isEmpty { call("editmd.insertImages(images)", ["images": images]) }
     }
 
     /// Load and wait until the page has rendered the document.

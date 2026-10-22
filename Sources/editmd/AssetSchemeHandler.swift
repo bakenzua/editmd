@@ -17,7 +17,8 @@ final class AssetSchemeHandler: NSObject, WKURLSchemeHandler {
         var components = URLComponents()
         components.scheme = scheme
         components.host = "file"
-        components.path = directory.standardizedFileURL.path(percentEncoded: false) + "/"
+        let path = directory.standardizedFileURL.path(percentEncoded: false)
+        components.path = path.hasSuffix("/") ? path : path + "/"
         return components.url?.absoluteString
     }
 

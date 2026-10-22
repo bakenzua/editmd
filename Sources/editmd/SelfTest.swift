@@ -71,6 +71,7 @@ struct SelfTest {
         try await crashRecovery(in: url.deletingLastPathComponent())
         try await links(in: url.deletingLastPathComponent())
         try await remoteImages(in: url.deletingLastPathComponent())
+        try await droppingFiles(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -441,6 +442,101 @@ struct SelfTest {
         try await until("front matter undo reported") { !document.isDocumentEdited }
         check(try await frontmatter() == before, "Undo with the front matter focused takes back its edit")
         try await js(page, "document.querySelector('.ProseMirror').focus(); return true")
+    }
+
+    /// Image files dropped on a document are linked where they land; text
+    /// files open in a window of their own.
+    private mutating func droppingFiles(in folder: URL) async throws {
+        let scratch = folder.appending(path: "selftest-drop")
+        try FileManager.default.createDirectory(at: scratch.appending(path: "images"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "drop.md")
+        try "# Title\n\nFirst.\n\nSecond.\n".write(to: file, atomically: true, encoding: .utf8)
+        let image = scratch.appending(path: "images/my pic.png")
+        let pixels = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+        try pixels.representation(using: .png, properties: [:])!.write(to: image)
+        let note = scratch.appending(path: "note.md")
+        try "# Note\n".write(to: note, atomically: true, encoding: .utf8)
+
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let bridge = (document.windowControllers.first as! EditorWindowController).bridge
+        let page = bridge.webView
+        let loaded = { try await page.callAsyncJavaScript("const img = document.querySelector('.ProseMirror img[src]'); return !!img && img.complete && img.naturalWidth > 0", contentWorld: .page) as? Bool == true }
+        try await until("editor rendered") { try await js(page, "return document.querySelectorAll('.ProseMirror p').length") as? Int == 2 }
+
+        // The drag passes over the start of the second paragraph, then drops there.
+        try await js(page, """
+            const r = document.querySelectorAll('.ProseMirror p')[1].getBoundingClientRect();
+            window.dispatchEvent(new MouseEvent('dragover', { clientX: r.left + 1, clientY: r.top + r.height / 2 }));
+            return true
+            """)
+        bridge.drop([image, note])
+        try await until("image shown") { try await loaded() }
+        check(try await loaded(), "a dropped image shows in the document")
+        try await Self.save(document, to: file)
+        let saved = try String(contentsOf: file, encoding: .utf8)
+        check(saved == "# Title\n\nFirst.\n\n![my pic](images/my%20pic.png)Second.\n", "and is saved as a relative link where it was dropped")
+        try await until("note opened") { NSDocumentController.shared.documents.contains { $0.fileURL?.lastPathComponent == "note.md" } }
+        let opened = NSDocumentController.shared.documents.first { $0.fileURL?.lastPathComponent == "note.md" }
+        check(opened is Document, "a dropped markdown file opens in editmd")
+        opened?.close()
+        document.close()
+
+        // A drop on a code block goes next to it rather than splitting it.
+        let code = scratch.appending(path: "code.md")
+        try "# T\n\n```js\nconst a = 1;\nconst b = 2;\n```\n\nAfter.\n".write(to: code, atomically: true, encoding: .utf8)
+        let codeDocument = try await NSDocumentController.shared.openDocument(withContentsOf: code, display: false).0 as! Document
+        codeDocument.makeWindowControllers()
+        let codeEditor = codeDocument.windowControllers.first as! EditorWindowController
+        try await until("code rendered") { try await js(codeEditor.bridge.webView, "return !!document.querySelector('.ProseMirror pre')") as? Bool == true }
+        try await js(codeEditor.bridge.webView, """
+            const r = document.querySelector('.ProseMirror pre').getBoundingClientRect();
+            window.dispatchEvent(new MouseEvent('dragover', { clientX: r.left + 30, clientY: r.top + r.height / 2 }));
+            return true
+            """)
+        codeEditor.bridge.drop([image])
+        try await until("image beside code") { try await codeEditor.bridge.markdown().contains("![my pic]") }
+        let beside = try await codeEditor.bridge.markdown()
+        check(beside == "# T\n\n```js\nconst a = 1;\nconst b = 2;\n```\n\n![my pic](images/my%20pic.png)\n\nAfter.\n", "an image dropped on a code block goes after it, leaving the code whole")
+
+        // In the source view it goes in at the drop, and undo takes it out.
+        let source = codeEditor.bridge.webView
+        _ = await codeEditor.bridge.toggleSource()
+        try await js(source, """
+            const ta = document.querySelector('textarea');
+            ta.focus();
+            ta.setSelectionRange(ta.value.length, ta.value.length);
+            document.execCommand('insertText', false, 'More.');
+            const r = ta.getBoundingClientRect();
+            window.dispatchEvent(new MouseEvent('dragover', { clientX: r.left + 1, clientY: r.top + 5 }));
+            return true
+            """)
+        let value = { try await source.callAsyncJavaScript("return document.querySelector('textarea').value", contentWorld: .page) as? String ?? "" }
+        // AppKit groups undo by event, and the harness sends none: without a
+        // pause the typing and the drop would undo as one.
+        try await Task.sleep(for: .milliseconds(100))
+        codeEditor.bridge.drop([image])
+        try await until("image in source") { try await value().hasPrefix("![my pic]") }
+        check(try await value().hasPrefix("![my pic](images/my%20pic.png)# T"), "an image dropped in the source view goes where it was dropped")
+        codeEditor.undoEdit(nil)
+        try await until("source undo") { try await !value().hasPrefix("![my pic]") }
+        check(try await value().hasSuffix("More."), "undo takes the dropped image out of the source view")
+        codeEditor.undoEdit(nil)
+        try await until("source undo typing") { try await !value().contains("More.") }
+        check(try await !value().contains("More."), "and then the typing before it")
+        codeDocument.close()
+
+        let untitled = try NSDocumentController.shared.makeUntitledDocument(ofType: document.fileType!) as! Document
+        untitled.makeWindowControllers()
+        let blank = (untitled.windowControllers.first as! EditorWindowController).bridge
+        try await until("untitled rendered") { try await js(blank.webView, "return !!document.querySelector('.ProseMirror')") as? Bool == true }
+        blank.drop([image])
+        try await until("image shown untitled") { try await blank.webView.callAsyncJavaScript("const img = document.querySelector('.ProseMirror img[src]'); return !!img && img.complete && img.naturalWidth > 0", contentWorld: .page) as? Bool == true }
+        let markdown = try await blank.markdown()
+        let absolute = image.standardizedFileURL.path(percentEncoded: false).replacingOccurrences(of: " ", with: "%20")
+        check(markdown.contains("![my pic](\(absolute))"), "an untitled document links an absolute path, and shows the image")
+        untitled.close()
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

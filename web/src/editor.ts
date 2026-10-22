@@ -60,6 +60,7 @@ import { configureBlocks } from "./markdown/blocks";
 import { hasDefinitions, links, withoutInlineLinks } from "./markdown/links";
 import { joinFrontmatter, sameContent, splitFrontmatter, type Matches } from "./doc";
 import { FrontmatterBox } from "./frontmatter";
+import { insertImages, insertImagesInSource, type Image } from "./images";
 import { BlockSerializer } from "./serialize";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -314,6 +315,12 @@ export class MarkdownEditor {
       if (!command) return false;
       return cmds.call(command.key as never);
     });
+  }
+
+  /** Insert dropped images at `point` (viewport coordinates), or at the cursor. */
+  insertImages(images: Image[], point: { x: number; y: number } | null): boolean {
+    if (this.sourceMode) return insertImagesInSource(this.sourceEl, images, point);
+    return this.editor?.action((ctx) => insertImages(ctx.get(editorViewCtx), images, point)) ?? false;
   }
 
   focus(): void {

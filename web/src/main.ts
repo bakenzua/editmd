@@ -10,6 +10,7 @@ import { MarkdownEditor, type CommandName } from "./editor";
 import { rerenderAll, settled } from "./diagrams";
 import { findHeading } from "./anchors";
 import { setRemoteImagesAllowed } from "./remote";
+import type { Image } from "./images";
 
 type Message =
   | { type: "ready" }
@@ -37,7 +38,7 @@ const editor = new MarkdownEditor(root, {
       headings[index]?.scrollIntoView({ behavior: "smooth" });
       return;
     }
-    post({ type: "openLink", href: new URL(href, document.baseURI).href });
+    post({ type: "openLink", href: new URL(href, folder ?? location.href).href });
   },
 });
 
@@ -49,18 +50,27 @@ window.addEventListener("keyup", trackCmd);
 window.addEventListener("mousemove", trackCmd);
 window.addEventListener("blur", () => document.body.classList.remove("cmd-down"));
 
+/**
+ * The folder relative links resolve against, or null for a document that has
+ * none yet. Resources resolve from the file system root then, so images with
+ * absolute paths (dropped into an untitled document) still load.
+ */
+let folder: string | null = null;
+
 function setBase(href: string | null) {
+  folder = href;
   let base = document.querySelector("base");
-  if (!href) {
-    base?.remove();
-    return;
-  }
   if (!base) {
     base = document.createElement("base");
     document.head.prepend(base);
   }
-  base.href = href;
+  base.href = href ?? "editmd://file/";
 }
+
+// Where a drag is over the page, so that files the app takes from a drop
+// land there.
+let dropPoint: { x: number; y: number } | null = null;
+window.addEventListener("dragover", (event) => (dropPoint = { x: event.clientX, y: event.clientY }), true);
 
 const api = {
   /** Load a document. `base` is the URL relative images and links resolve against. */
@@ -77,6 +87,8 @@ const api = {
   collapseSelection: () => editor.collapseSelection(),
   markSaved: (text: string) => editor.markSaved(text),
   run: (name: CommandName, arg?: unknown) => editor.run(name, arg),
+  /** Image files were dropped on the window: link them where the drag ended. */
+  insertImages: (images: Image[]) => editor.insertImages(images, dropPoint),
   selectedLink: () => editor.selectedLink(),
   toggleSource: () => editor.toggleSource(),
   isSourceMode: () => editor.isSourceMode(),
