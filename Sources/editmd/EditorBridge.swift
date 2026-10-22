@@ -13,10 +13,18 @@ final class EditorBridge: NSObject {
     var onChange: ((Bool) -> Void)?
     var onOpenLink: ((URL) -> Void)?
     var onOpenFile: ((URL) -> Void)?
+    /// Called when the page's web content process dies. The page reloads
+    /// empty, and stays without a document until the owner loads one.
+    var onCrash: (() -> Void)?
 
+    /// The page's script is up and can take calls.
     private var ready = false
+    /// A document has been sent to the page since it last started. Calls go
+    /// to the page in order, so anything sent after this sees the document.
+    private var loaded = false
     private var queued: [() -> Void] = []
-    private var lastLoad: (text: String, directory: URL?)?
+    /// What relative paths resolve against.
+    private var directory: URL?
 
     static var webRoot: URL {
         Bundle.main.resourceURL!.appending(path: "web")
@@ -38,21 +46,24 @@ final class EditorBridge: NSObject {
 
     /// Show `text`, resolving relative paths against `directory`.
     func load(_ text: String, directory: URL?) {
-        lastLoad = (text, directory)
+        self.directory = directory
         whenReady { [self] in
+            loaded = true
             call("await editmd.load(text, base)", ["text": text, "base": baseArgument(directory)])
         }
     }
 
     func setDirectory(_ directory: URL?) {
+        self.directory = directory
         whenReady { [self] in
             call("editmd.setBase(base)", ["base": baseArgument(directory)])
         }
     }
 
-    /// The document as markdown, ready to write to disk.
+    /// The document as markdown, ready to write to disk. Fails while the
+    /// page has no document, rather than hand back text that may be stale.
     func markdown() async throws -> String {
-        guard ready else { return lastLoad?.text ?? "" }
+        guard loaded else { throw NotLoaded() }
         return try await webView.callAsyncJavaScript("return await editmd.getMarkdown()", contentWorld: .page) as? String ?? ""
     }
 
@@ -63,10 +74,9 @@ final class EditorBridge: NSObject {
 
     /// The file now holds `text`, written by someone else: merge it in.
     func merge(_ text: String) async throws {
-        // Before the page is up there are no edits to keep: just show `text`.
-        guard ready else { return load(text, directory: lastLoad?.directory) }
+        // Before the page has a document there are no edits to keep: just show `text`.
+        guard loaded else { return load(text, directory: directory) }
         _ = try await webView.callAsyncJavaScript("await editmd.merge(text)", arguments: ["text": text], contentWorld: .page)
-        lastLoad = lastLoad.map { (text, $0.directory) }
     }
 
     func markSaved(_ text: String) {
@@ -104,13 +114,21 @@ final class EditorBridge: NSObject {
 
     /// Load and wait until the page has rendered the document.
     func loadAndWait(_ text: String, directory: URL?) async throws {
-        lastLoad = (text, directory)
-        await withCheckedContinuation { continuation in whenReady { continuation.resume() } }
+        self.directory = directory
+        // Check again on waking: the page may have crashed in between.
+        while !ready {
+            await withCheckedContinuation { continuation in whenReady { continuation.resume() } }
+        }
+        loaded = true
         _ = try await webView.callAsyncJavaScript(
             "await editmd.load(text, base)",
             arguments: ["text": text, "base": baseArgument(directory)],
             contentWorld: .page
         )
+    }
+
+    struct NotLoaded: LocalizedError {
+        var errorDescription: String? { "The editor is still loading the document." }
     }
 
     // MARK: Plumbing
@@ -174,10 +192,12 @@ extension EditorBridge: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        // Reload what we last gave the page; the window stays usable.
+        // Start the page again, so the window stays usable. Its content went
+        // with the process; the owner knows what the file holds and loads it.
         ready = false
+        loaded = false
         webView.load(URLRequest(url: AssetSchemeHandler.pageURL))
-        if let lastLoad { load(lastLoad.text, directory: lastLoad.directory) }
+        onCrash?()
     }
 }
 

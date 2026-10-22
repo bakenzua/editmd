@@ -48,6 +48,9 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         }
         bridge.onOpenLink = { url in NSWorkspace.shared.open(url) }
         bridge.onOpenFile = { url in Self.open(file: url) }
+        bridge.onCrash = { [weak self] in
+            (self?.document as? Document)?.editorCrashed()
+        }
     }
 
     @available(*, unavailable)
@@ -72,6 +75,16 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         let alert = NSAlert()
         alert.messageText = "Saved in a Different Encoding"
         alert.informativeText = message
+        alert.beginSheetModal(for: window)
+    }
+
+    /// The editor crashed and took unsaved edits with it.
+    func showLostEdits() {
+        guard let window else { return }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "The editor stopped unexpectedly"
+        alert.informativeText = "Changes that had not been saved yet were lost. The document now shows the file as it was last opened or saved."
         alert.beginSheetModal(for: window)
     }
 

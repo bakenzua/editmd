@@ -237,6 +237,28 @@ final class Document: NSDocument {
         }.value
     }
 
+    // MARK: Editor crashes
+
+    /// The editor page's process died and the page started over, empty. It
+    /// gets the file as last read or written, queued behind any save or
+    /// check in progress so it sees their result, and ahead of the next, so
+    /// none of them takes markdown from a page without the document.
+    func editorCrashed() {
+        guard let editor else { return }
+        if isDocumentEdited {
+            // The unsaved edits went with the page. Say so, rather than show
+            // the file as if nothing happened.
+            contentChanged(dirty: false)
+            editor.showLostEdits()
+        }
+        let directory = fileURL?.deletingLastPathComponent()
+        Task { @MainActor in
+            await serially { [self] in
+                do { try await editor.bridge.loadAndWait(file.text, directory: directory) } catch { NSLog("editmd: could not reload the editor: %@", String(describing: error)) }
+            }
+        }
+    }
+
     // MARK: Persistence decisions
 
     /// The editor reports every content change, with whether it is unsaved.

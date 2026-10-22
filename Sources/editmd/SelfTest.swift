@@ -66,6 +66,7 @@ struct SelfTest {
 
         try await coEditing(in: url.deletingLastPathComponent())
         try await fileFormats(in: url.deletingLastPathComponent())
+        try await crashRecovery(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -222,6 +223,62 @@ struct SelfTest {
         let page = (document.windowControllers.first as! EditorWindowController).bridge.webView
         try await until("editor rendered") { try await js(page, "return !!document.querySelector('.ProseMirror h1')") as? Bool == true }
         return (document, page)
+    }
+
+    /// The page's web content process dies, after a save and with unsaved edits.
+    private mutating func crashRecovery(in folder: URL) async throws {
+        let scratch = folder.appending(path: "selftest-crash")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "crash.md")
+        try "# Title\n\nBody.\n".write(to: file, atomically: true, encoding: .utf8)
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let editor = document.windowControllers.first as! EditorWindowController
+        let page = editor.bridge.webView
+        let shown = { try await page.callAsyncJavaScript("return document.querySelector('.ProseMirror h1').textContent", contentWorld: .page) as? String ?? "" }
+        let onDisk = { try String(contentsOf: file, encoding: .utf8) }
+        try await until("editor rendered") { try await shown() == "Title" }
+
+        // A crash after a save comes back with what was saved, clean.
+        try await type("A ", intoFirst: "h1", page)
+        try await until("edit autosaved") { try onDisk() == "# A Title\n\nBody.\n" && !document.isDocumentEdited }
+        try await crash(page)
+        try await until("page reloaded") { try await !shown().isEmpty }
+        check(try await shown() == "A Title" && !document.isDocumentEdited, "after a crash the page shows the saved text, clean")
+        check(editor.window?.attachedSheet == nil, "with nothing lost, nothing to report")
+        try await type("B ", intoFirst: "h1", page)
+        try await until("edit after crash saved") { try onDisk().hasPrefix("# B ") && !document.isDocumentEdited }
+        check(try onDisk() == "# B A Title\n\nBody.\n", "the next save keeps what was saved before the crash")
+
+        // A crash with unsaved edits says they were lost.
+        try await type("Lost ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        try await crash(page)
+        try await until("page reloaded") { try await !shown().isEmpty }
+        check(try await shown() == "B A Title", "a crash with unsaved edits reloads the file")
+        check(try !document.isDocumentEdited && onDisk() == "# B A Title\n\nBody.\n", "and leaves the file alone")
+        if let sheet = editor.window?.attachedSheet {
+            check(true, "and a sheet says the unsaved edits were lost")
+            editor.window?.endSheet(sheet)
+        } else {
+            check(false, "and a sheet says the unsaved edits were lost")
+        }
+
+        // A save while the page reloads waits for it, and writes the file's text.
+        try await crash(page)
+        try await Self.save(document, to: file)
+        check(try onDisk() == "# B A Title\n\nBody.\n", "a save during the reload writes the document, not stale text")
+        document.close()
+    }
+
+    /// Kills the page's web content process, as a crash would.
+    private func crash(_ page: WKWebView) async throws {
+        guard let pid = (page.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else {
+            throw CocoaError(.featureUnsupported, userInfo: [NSLocalizedDescriptionKey: "no web content process to kill"])
+        }
+        kill(pid, SIGKILL)
+        try await until("page gone") { (page.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value != pid }
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {
