@@ -106,4 +106,4 @@ git -C "$checkout" add Casks/editmd.rb
 git -C "$checkout" commit --quiet -m "editmd $version"
 git -C "$checkout" push --quiet
 
-echo "==> Released editmd $version: brew install --cask $tap/editmd"
+echo "==> Released editmd $version: brew install --cask kirahowe/tap/editmd"
