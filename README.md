@@ -6,15 +6,25 @@ A small native macOS editor that shows a markdown file as rendered text you can 
 open -a editmd notes.md
 ```
 
+[kirahowe.github.io/editmd](https://kirahowe.github.io/editmd/)
+
 ## Install
 
-You need Xcode (or the Swift toolchain) and [bun](https://bun.sh).
+editmd needs macOS 14 or later. Install it with [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask kirahowe/tap/editmd
+```
+
+The app is signed ad hoc rather than with an Apple Developer ID, so the cask removes the quarantine flag that would otherwise make Gatekeeper refuse to open it. If you download the zip from a release yourself, run `xattr -dr com.apple.quarantine editmd.app` before opening it.
+
+To build it from source instead, you need Xcode (or the Swift toolchain) and [bun](https://bun.sh):
 
 ```sh
 make install     # builds build/editmd.app, copies it to ~/Applications, registers it
 ```
 
-`make build` only builds the app, `make run` opens it, and `make check` runs the tests. Set `DEST=/Applications` to install somewhere else.
+`make build` only builds the app, `make run` opens it, and `make check` runs the tests. Set `DEST=/Applications` to install somewhere else. `scripts/release.sh` publishes the version in `Resources/Info.plist`: it runs the checks, builds a universal app, attaches it to a GitHub release and updates the cask (`DRY_RUN=1` builds without publishing).
 
 ## Using it
 
