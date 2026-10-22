@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>editmd: a markdown editor for the Mac</title>
+<meta name="description" content="A small native macOS editor that shows a markdown file as rendered text you can edit in place, and saves it back as markdown. Free and open source.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="./" aria-label="editmd home">
+      <img src="favicon.svg" alt="" width="28" height="28">
+      <span>editmd</span>
+    </a>
+    <nav aria-label="Main">
+      <a href="#features">Features</a>
+      <a href="#agents">Agents</a>
+      <a href="#install">Install</a>
+      <a href="https://github.com/kirahowe/editmd">GitHub</a>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <section class="hero wrap" aria-labelledby="hero-title">
+    <img class="hero-icon" src="favicon.svg" alt="" width="88" height="88">
+    <h1 id="hero-title">editmd</h1>
+    <p class="pitch">Edit markdown as a rendered page. Save it as plain markdown.</p>
+    <p class="lede">A small native Mac editor. You type in the formatted document, as in a word processor, and editmd writes the file back as markdown.</p>
+
+    <div class="command" data-copy>
+      <code>brew install --cask kirahowe/tap/editmd</code>
+      <button type="button" class="copy" aria-label="Copy install command">Copy</button>
+    </div>
+
+    <p class="actions">
+      <a class="button primary" href="https://github.com/kirahowe/editmd">View on GitHub</a>
+      <a class="button" href="#install">Other ways to install</a>
+    </p>
+    <p class="meta">Free and open source (MIT). macOS 14 or later.</p>
+  </section>
+
+  <figure class="shot shot-hero wrap">
+    <div class="window">
+      <div class="titlebar" aria-hidden="true">
+        <span class="lights"><i></i><i></i><i></i></span>
+        <span class="title">notes.md</span>
+      </div>
+      <picture>
+        <source srcset="images/notes-dark.png" media="(prefers-color-scheme: dark)">
+        <img src="images/notes-light.png" width="1640" height="2390" alt="editmd showing a markdown file called Garden tracker, rendered as a document: YAML front matter in a box at the top, a heading, a task list with two items ticked, a table of moisture readings, a Mermaid flowchart from probe to board to hub to a shared log, a JSON code block and a block quote.">
+      </picture>
+    </div>
+    <figcaption>One markdown file, rendered and editable. Front matter, task list, table, Mermaid diagram and code block are all plain markdown on disk.</figcaption>
+  </figure>
+
+  <section id="features" class="wrap section" aria-labelledby="features-title">
+    <h2 id="features-title">Features</h2>
+    <ul class="grid">
+      <li>
+        <h3>Edit the page, not the syntax</h3>
+        <p>Type as you would in any word processor. Markdown shortcuts work too: <code>#&nbsp;</code> starts a heading, <code>-&nbsp;</code> a list, and <code>**bold**</code> turns bold when you close it.</p>
+      </li>
+      <li>
+        <h3>Your file stays your file</h3>
+        <p>Open a file and save it without editing, and the bytes on disk stay exactly as they were. Edited files keep their links, images, reference links, YAML or TOML front matter, encoding and line endings.</p>
+      </li>
+      <li>
+        <h3>Saves as you go</h3>
+        <p>A second after you stop typing, or every five seconds if you keep going. Cmd-S saves straight away, and closing a window saves instead of asking.</p>
+      </li>
+      <li>
+        <h3>GitHub flavored</h3>
+        <p>Tables, strikethrough and task lists with checkboxes you can click. Headings get the same anchors GitHub gives them, so a table of contents written for GitHub works here too.</p>
+      </li>
+      <li>
+        <h3>Mermaid diagrams</h3>
+        <p>Fenced <code>mermaid</code> blocks render as diagrams. Click one to edit its source with a live preview underneath. The file keeps the ordinary fenced block.</p>
+      </li>
+      <li>
+        <h3>Source view</h3>
+        <p>Cmd-/ switches between the rendered view and the markdown source.</p>
+      </li>
+      <li>
+        <h3>Drop in images</h3>
+        <p>Drop an image file on the document to add it where you drop it, linked by a path relative to the document's folder.</p>
+      </li>
+      <li>
+        <h3>Light and dark</h3>
+        <p>The window follows the system's light or dark appearance.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="agents" class="band" aria-labelledby="agents-title">
+    <div class="wrap split">
+      <div class="prose">
+        <h2 id="agents-title">Works alongside coding agents</h2>
+        <p>Other programs can edit the file while it is open, a coding agent for example. editmd notices and merges their changes into the window.</p>
+        <ul class="checks">
+          <li>With nothing unsaved, the window just shows the new version.</li>
+          <li>With unsaved edits, both sides' changes are kept. Edits to different paragraphs, list items or table rows combine, and your cursor stays where it was.</li>
+          <li>Cmd-Z undoes only your own edits, not the agent's.</li>
+          <li>Before writing, a save reads the file one last time and merges anything newer on disk.</li>
+        </ul>
+        <p class="note">Each window keeps the document in a <a href="https://github.com/kirahowe/editmd#how-it-works">Yjs CRDT</a> and replays outside changes as edits against it, block by block. If you and the other program change the same paragraph at the same time, the paragraph keeps both changes, which may need tidying.</p>
+      </div>
+      <figure class="shot">
+        <div class="window">
+          <div class="titlebar" aria-hidden="true">
+            <span class="lights"><i></i><i></i><i></i></span>
+            <span class="title">PLAN.md</span>
+          </div>
+          <picture>
+            <source srcset="images/plan-dark.png" media="(prefers-color-scheme: dark)">
+            <img src="images/plan-light.png" width="1640" height="1530" loading="lazy" alt="editmd showing a release plan: a checklist of steps with two ticked, a numbered list of open questions, a small table of checks with owners and a make check code block.">
+          </picture>
+        </div>
+      </figure>
+    </div>
+  </section>
+
+  <section id="safety" class="wrap section" aria-labelledby="safety-title">
+    <h2 id="safety-title">Safe to open someone else's README</h2>
+    <ul class="grid grid-3">
+      <li>
+        <h3>Links don't launch anything</h3>
+        <p>Cmd-click opens a link. Web and mail links go to your browser or mail app, and text files open in editmd. Any other local file, folder or app is shown in Finder rather than opened. Other schemes ask first and show the full URL.</p>
+      </li>
+      <li>
+        <h3>Remote images wait for you</h3>
+        <p>As in Mail, images from the web don't load until you choose View &gt; Load Remote Images, so an image in a document can't tell anyone you opened it.</p>
+      </li>
+      <li>
+        <h3>Nothing from the network</h3>
+        <p>The editor and Mermaid are bundled into the app. A content rule list blocks every load except the app's own files.</p>
+      </li>
+    </ul>
+  </section>
+
+  <section id="install" class="wrap section" aria-labelledby="install-title">
+    <h2 id="install-title">Install</h2>
+    <div class="install">
+      <div>
+        <h3>With Homebrew</h3>
+        <div class="command" data-copy>
+          <code>brew install --cask kirahowe/tap/editmd</code>
+          <button type="button" class="copy" aria-label="Copy Homebrew command">Copy</button>
+        </div>
+      </div>
+      <div>
+        <h3>From source</h3>
+        <p>You need Xcode (or the Swift toolchain) and bun. <code>make install</code> builds the app, copies it to <code>~/Applications</code> and registers it.</p>
+        <pre class="code"><code>git clone https://github.com/kirahowe/editmd
+cd editmd
+make install</code></pre>
+      </div>
+      <div>
+        <h3>Then open a file</h3>
+        <div class="command" data-copy>
+          <code>open -a editmd notes.md</code>
+          <button type="button" class="copy" aria-label="Copy open command">Copy</button>
+        </div>
+        <p class="meta">Requires macOS 14 or later.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap bar">
+    <p>editmd is free and open source under the MIT license.</p>
+    <p><a href="https://github.com/kirahowe/editmd">Source on GitHub</a></p>
+  </div>
+</footer>
+
+<script>
+document.querySelectorAll('[data-copy]').forEach(function (box) {
+  var button = box.querySelector('button');
+  var text = box.querySelector('code').textContent;
+  button.addEventListener('click', function () {
+    var done = function () {
+      button.textContent = 'Copied';
+      setTimeout(function () { button.textContent = 'Copy'; }, 1600);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, function () {});
+    } else {
+      var range = document.createRange();
+      range.selectNodeContents(box.querySelector('code'));
+      var sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+      try { if (document.execCommand('copy')) done(); } catch (e) {}
+    }
+  });
+});
+</script>
+</body>
+</html>
