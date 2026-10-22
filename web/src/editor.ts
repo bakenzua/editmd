@@ -56,6 +56,7 @@ import { ySyncPlugin, ySyncPluginKey, yUndoPlugin, undoCommand, redoCommand } fr
 import { commonmarkWithAnchors } from "./anchors";
 import { diagrams } from "./diagrams";
 import { remoteImages } from "./remote";
+import { configureBlocks } from "./markdown/blocks";
 import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -423,6 +424,7 @@ export class MarkdownEditor {
         ctx.set(rootCtx, this.richEl);
         ctx.set(defaultValueCtx, body);
         ctx.update(remarkStringifyOptionsCtx, (prev) => ({ ...prev, ...stringifyOptions }));
+        configureBlocks(ctx);
         // A column without alignment parses as null. Yjs stores no attribute
         // for null, so the default has to be null too or it comes back "left".
         for (const schema of [tableCellSchema, tableHeaderSchema]) {
