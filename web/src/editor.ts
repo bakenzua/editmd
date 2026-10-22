@@ -59,6 +59,7 @@ import { remoteImages } from "./remote";
 import { configureBlocks } from "./markdown/blocks";
 import { hasDefinitions, links, withoutInlineLinks } from "./markdown/links";
 import { joinFrontmatter, sameContent, splitFrontmatter, type Matches } from "./doc";
+import { FrontmatterBox } from "./frontmatter";
 import { BlockSerializer } from "./serialize";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -126,7 +127,6 @@ export class MarkdownEditor {
   private baseline: Baseline = { text: "", frontmatter: "", doc: null, state: null };
   /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
   private pendingSave: { baseline: Baseline; sourceMode: boolean } | null = null;
-  private frontmatter = "";
   private sourceMode = false;
   /**
    * The public operations that replace content or the baseline (load, merge,
@@ -135,21 +135,13 @@ export class MarkdownEditor {
    */
   private queue: Promise<unknown> = Promise.resolve();
 
-  private readonly frontmatterEl: HTMLElement;
+  private readonly frontmatter: FrontmatterBox;
   private readonly richEl: HTMLElement;
   private readonly sourceEl: HTMLTextAreaElement;
 
   constructor(private readonly root: HTMLElement, private readonly host: Host) {
     const doc = root.ownerDocument;
-    this.frontmatterEl = doc.createElement("pre");
-    this.frontmatterEl.className = "frontmatter";
-    this.frontmatterEl.setAttribute("contenteditable", "plaintext-only");
-    this.frontmatterEl.setAttribute("spellcheck", "false");
-    this.frontmatterEl.hidden = true;
-    this.frontmatterEl.addEventListener("input", () => {
-      this.frontmatter = this.frontmatterEl.textContent ?? "";
-      this.report();
-    });
+    this.frontmatter = new FrontmatterBox(doc, () => this.report());
 
     this.richEl = doc.createElement("div");
     this.richEl.className = "rich";
@@ -160,7 +152,7 @@ export class MarkdownEditor {
     this.sourceEl.hidden = true;
     this.sourceEl.addEventListener("input", () => this.report());
 
-    root.append(this.frontmatterEl, this.richEl, this.sourceEl);
+    root.append(this.frontmatter.element, this.richEl, this.sourceEl);
     this.richEl.addEventListener("click", (event) => this.onClick(event));
   }
 
@@ -206,10 +198,10 @@ export class MarkdownEditor {
       const { frontmatter, body } = splitFrontmatter(text);
       const doc = this.parse(body);
       const state = editTowards(this.baseline.state!, doc, DISK_CLIENT);
-      const mergedFrontmatter = mergeText(this.baseline.frontmatter, this.frontmatter, frontmatter).text;
+      const mergedFrontmatter = mergeText(this.baseline.frontmatter, this.frontmatter.text, frontmatter).text;
       this.baseline = { text, frontmatter, doc, state };
       Y.applyUpdate(this.ydoc!, state, DISK);
-      this.setFrontmatter(mergedFrontmatter);
+      this.frontmatter.update(mergedFrontmatter);
     }
     this.report();
   }
@@ -268,7 +260,7 @@ export class MarkdownEditor {
     if (this.sourceMode) return this.sourceEl.value !== this.baseline.text;
     const doc = this.currentDoc();
     if (!doc || !this.baseline.doc) return false;
-    return this.frontmatter !== this.baseline.frontmatter || !sameContent(doc, this.baseline.doc, this.matches);
+    return this.frontmatter.text !== this.baseline.frontmatter || !sameContent(doc, this.baseline.doc, this.matches);
   }
 
   isSourceMode(): boolean {
@@ -292,7 +284,7 @@ export class MarkdownEditor {
       this.sourceMode = true;
       this.destroyRich();
       this.baseline = { ...this.baseline, doc: null, state: null };
-      this.frontmatterEl.hidden = true;
+      this.frontmatter.element.hidden = true;
       this.richEl.hidden = true;
       this.sourceEl.hidden = false;
       this.sourceEl.value = text;
@@ -303,8 +295,12 @@ export class MarkdownEditor {
     return this.sourceMode;
   }
 
-  /** Run a formatting or history command against the current selection. */
+  /**
+   * Run a formatting or history command against the current selection.
+   * Undo and redo apply to the front matter instead while it has focus.
+   */
   run(name: CommandName, arg?: unknown): boolean {
+    if ((name === "undo" || name === "redo") && this.frontmatter.hasFocus()) return this.frontmatter[name]();
     if (this.sourceMode || !this.editor) return false;
     return this.editor.action((ctx) => {
       if (name === "undo" || name === "redo") {
@@ -410,7 +406,7 @@ export class MarkdownEditor {
   private async mountRich(text: string): Promise<void> {
     this.destroyRich();
     const { frontmatter, body } = splitFrontmatter(text);
-    this.setFrontmatter(frontmatter);
+    this.frontmatter.reset(frontmatter);
 
     const self = this;
     const changeReporter = $prose(
@@ -518,19 +514,13 @@ export class MarkdownEditor {
     });
   }
 
-  private setFrontmatter(frontmatter: string): void {
-    this.frontmatter = frontmatter;
-    if (this.frontmatterEl.textContent !== frontmatter) this.frontmatterEl.textContent = frontmatter;
-    this.frontmatterEl.hidden = frontmatter === "";
-  }
-
   /** The current content as a baseline, as if it were saved now. */
   private capture(): Baseline {
     const text = this.serialize();
     if (this.sourceMode) return { text, frontmatter: "", doc: null, state: null };
     return {
       text,
-      frontmatter: this.frontmatter,
+      frontmatter: this.frontmatter.text,
       doc: this.currentDoc(),
       state: this.ydoc ? Y.encodeStateAsUpdate(this.ydoc) : null,
     };
@@ -543,7 +533,7 @@ export class MarkdownEditor {
   private richMarkdown(): string {
     const doc = this.currentDoc();
     const body = doc && this.serializer ? this.serializer.markdown(doc) : "";
-    return joinFrontmatter(this.frontmatter, body);
+    return joinFrontmatter(this.frontmatter.text, body);
   }
 
   private report(): void {

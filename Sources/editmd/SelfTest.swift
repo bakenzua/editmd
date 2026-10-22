@@ -50,6 +50,8 @@ struct SelfTest {
         check(saved.contains("- [x] done") && saved.contains("| :-: |"), "GFM survives the save")
         check(!document.isDocumentEdited, "saving clears the edited state")
 
+        try await frontmatterUndo(document, editor, page)
+
         try "# Changed on disk\n".write(to: url, atomically: true, encoding: .utf8)
         try document.revert(toContentsOf: url, ofType: document.fileType!)
         try await until("revert rendered") {
@@ -420,6 +422,25 @@ struct SelfTest {
         try await until("undo reported") { !document.isDocumentEdited }
         check(try await heading() == "Remote", "and undo history")
         document.close()
+    }
+
+    /// Undo in the front matter box takes back its edit, not the body's.
+    private mutating func frontmatterUndo(_ document: Document, _ editor: EditorWindowController, _ page: WKWebView) async throws {
+        let frontmatter = { try await page.callAsyncJavaScript("return document.querySelector('pre.frontmatter').textContent", contentWorld: .page) as? String ?? "" }
+        let before = try await frontmatter()
+        try await js(page, """
+            const box = document.querySelector('pre.frontmatter');
+            box.focus();
+            getSelection().setBaseAndExtent(box.firstChild, 4, box.firstChild, 4);
+            document.execCommand('insertText', false, 'my ');
+            return true
+            """)
+        try await until("front matter edit reported") { document.isDocumentEdited }
+        check(try await frontmatter() == before.replacingOccurrences(of: "---\ntitle", with: "---\nmy title"), "typing in the front matter marks the document edited")
+        editor.undoEdit(nil)
+        try await until("front matter undo reported") { !document.isDocumentEdited }
+        check(try await frontmatter() == before, "Undo with the front matter focused takes back its edit")
+        try await js(page, "document.querySelector('.ProseMirror').focus(); return true")
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

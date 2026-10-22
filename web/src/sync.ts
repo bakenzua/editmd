@@ -175,7 +175,7 @@ export function mergeText(base: string, mine: string, theirs: string, cursor = 0
  * lines only the characters that differ are replaced, so two edits to
  * different parts of one line merge cleanly.
  */
-function editText(ytext: Y.Text, from: string, to: string) {
+export function editText(ytext: Y.Text, from: string, to: string) {
   const a = lines(from);
   const b = lines(to);
   const offsets = [0];
