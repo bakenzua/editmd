@@ -16,17 +16,23 @@ import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import type { MarkdownNode, NodeSchema, SerializerState } from "@milkdown/kit/transformer";
 
 type Parent = MarkdownNode & { children: MarkdownNode[] };
+type StringifyOptions = typeof remarkStringifyOptionsCtx extends SliceType<infer T> ? T : never;
+type Join = NonNullable<StringifyOptions["join"]>[number];
 
 /**
  * Pad every row of an mdast table with empty cells at the end, up to its
  * widest row. GFM lets a body row have more or fewer cells than the header,
  * and ProseMirror's table fixer would fill the gaps by shifting cells into
  * other columns. A table with no body row gets an empty one, which the
- * schema needs (`tableForMarkdown` leaves it out again).
+ * schema needs, and is marked `headerOnly` so `tableForMarkdown` leaves the
+ * row out again.
  */
 export function padTable(table: Parent): void {
   const rows = table.children as Parent[];
-  if (rows.length === 1) rows.push({ type: "tableRow", children: [] });
+  if (rows.length === 1) {
+    rows.push({ type: "tableRow", children: [] });
+    table.headerOnly = true;
+  }
   const width = Math.max(0, ...rows.map((row) => row.children.length));
   for (const row of rows) {
     while (row.children.length < width) row.children.push({ type: "tableCell", children: [] });
@@ -75,10 +81,12 @@ export function blockquoteForMarkdown(quote: ProseNode): ProseNode {
 
 /**
  * The table to write. A GFM table can be a header row alone, and `padTable`
- * adds the body row the schema needs; a lone, empty body row is left out.
+ * adds the body row the schema needs; while that row is still the only one,
+ * and still empty, it is left out. An empty row that was in the file is
+ * kept: the `headerOnly` attribute tells the two apart.
  */
 export function tableForMarkdown(table: ProseNode): ProseNode {
-  if (table.childCount !== 2) return table;
+  if (!table.attrs.headerOnly || table.childCount !== 2) return table;
   let empty = true;
   table.child(1).forEach((cell) => {
     if (cell.childCount > 1 || (cell.firstChild && !isEmptyParagraph(cell.firstChild))) empty = false;
@@ -91,12 +99,27 @@ export function tableForMarkdown(table: ProseNode): ProseNode {
  * Milkdown wraps block HTML in a paragraph, and in a tight list item a
  * paragraph is written after a blank line, which loosens the list. A
  * comment can interrupt a paragraph, so it reads back the same without one.
+ * Only paragraphs after the first need this; the first child of a task
+ * item has to stay a paragraph or its box is not written.
  */
 export function blockComment(paragraph: ProseNode): string | null {
   const only = paragraph.childCount === 1 ? paragraph.firstChild! : null;
   const value = only?.type.name === "html" ? String(only.attrs.value) : "";
   return value.startsWith("<!--") ? value : null;
 }
+
+/**
+ * A remark-stringify join rule. An empty list item cannot start a list
+ * straight after a paragraph: a bare `-` underlines the paragraph as a
+ * heading, and a bare `1.` reads as more of its text. Markdown has no tight
+ * way to write that sublist, so it gets a blank line before it, which makes
+ * the outer list loose but keeps the empty item.
+ */
+export const joinEmptySublist: Join = (left, right, parent) => {
+  const first = right.type === "list" ? right.children[0] : undefined;
+  if (parent.type === "listItem" && left.type === "paragraph" && first?.children.length === 0) return 1;
+  return undefined;
+};
 
 type Runner = NodeSchema["toMarkdown"]["runner"];
 
@@ -139,9 +162,30 @@ export function configureBlocks(ctx: Ctx): void {
   serializeWith(ctx, blockquoteSchema, (state, node, runner) =>
     serializeContainer(state, blockquoteForMarkdown(node), runner, "blockquote"),
   );
+  // `headerOnly` is false, not null, by default: Yjs drops null attributes.
+  // Milkdown's parser opens the table without attributes, so a marked table
+  // is swapped for a copy with the flag once it is built.
+  ctx.update(tableSchema.key, (prev) => (ctx) => {
+    const spec = prev(ctx);
+    const { runner } = spec.parseMarkdown;
+    return {
+      ...spec,
+      attrs: { ...spec.attrs, headerOnly: { default: false } },
+      parseMarkdown: {
+        ...spec.parseMarkdown,
+        runner: (state, node, type) => {
+          runner(state, node, type);
+          if (!node.headerOnly) return;
+          const parent = state.top()!;
+          const table = parent.pop()!;
+          parent.push(table.type.create({ ...table.attrs, headerOnly: true }, table.content));
+        },
+      },
+    };
+  });
   serializeWith(ctx, tableSchema, (state, node, runner) => runner(state, tableForMarkdown(node)));
   serializeWith(ctx, paragraphSchema, (state, node, runner) => {
-    const comment = blockComment(node);
+    const comment = state.top()?.children?.length ? blockComment(node) : null;
     if (comment == null) runner(state, node);
     else state.addNode("html", undefined, comment);
   });
@@ -153,6 +197,7 @@ export function configureBlocks(ctx: Ctx): void {
     const text = prev.handlers?.text;
     return {
       ...prev,
+      join: [...(prev.join ?? []), joinEmptySublist],
       handlers: {
         ...prev.handlers,
         text: (node, parent, state, info) =>
