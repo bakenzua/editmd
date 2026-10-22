@@ -185,21 +185,7 @@ describe("list items and quotes", () => {
 });
 
 describe("corpus", () => {
-  // Inline cases outside these block fixes: an image inside a link, and
-  // emphasis across a hard break, read back different from what they
-  // write, so the document is unsaved as soon as it opens.
-  const known = new Set([
-    "hardbreak-in-emph",
-    "image-in-link",
-    "img-link-ref-badge",
-    "img-link-text",
-    "img-link-title",
-    "img-link-two",
-    "imglink",
-    "link-emph",
-  ]);
-  const cases = Object.entries(corpus as Record<string, string>).filter(([name]) => !known.has(name));
-  for (const name of known) test.todo(name);
+  const cases = Object.entries(corpus as Record<string, string>);
 
   test.each(cases)("%s round-trips untouched and normalizes stably", async (_, text) => {
     const { ed } = await make(text);

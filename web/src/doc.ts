@@ -35,10 +35,15 @@ export function sameContent(a: ProseNode, b: ProseNode): boolean {
   return xs.length === ys.length && xs.every((child, i) => sameNode(child, ys[i]!));
 }
 
-/** Node equality, ignoring the ids the editor generates for headings. */
+/**
+ * Node equality, ignoring the ids the editor generates for headings. Only
+ * text is compared by its marks: Yjs keeps no others, so a node read back
+ * from it has none, and the ones that matter are copied into an attribute
+ * (see `markdown/inline.ts`).
+ */
 export function sameNode(a: ProseNode, b: ProseNode): boolean {
-  if (a.type !== b.type || !Mark.sameSet(a.marks, b.marks)) return false;
-  if (a.isText) return a.text === b.text;
+  if (a.type !== b.type) return false;
+  if (a.isText) return a.text === b.text && Mark.sameSet(a.marks, b.marks);
   const { id: _a, ...attrsA } = a.attrs;
   const { id: _b, ...attrsB } = b.attrs;
   if (a.type.name !== "heading" && a.attrs.id !== b.attrs.id) return false;

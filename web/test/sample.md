@@ -34,6 +34,11 @@ const x = 1 < 2;
 
 ![alt text](images/pic.png)
 
+[![badge](images/badge.svg)](https://example.com/ci) links to the [**build** log][log] and the [docs].
+
+[log]: https://example.com/log "Log"
+[docs]: https://example.com/docs
+
 Text with a_snake_case word and 5 * 3 and <span>html</span>.
 
 <div align="center">block html</div>

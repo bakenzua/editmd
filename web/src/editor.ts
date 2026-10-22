@@ -57,6 +57,7 @@ import { commonmarkWithAnchors } from "./anchors";
 import { diagrams } from "./diagrams";
 import { remoteImages } from "./remote";
 import { configureBlocks } from "./markdown/blocks";
+import { links, withoutInlineLinks } from "./markdown/links";
 import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -438,8 +439,9 @@ export class MarkdownEditor {
           attributes: { class: "markdown-body", spellcheck: "true" },
         }));
       })
-      .use(commonmarkWithAnchors)
+      .use(withoutInlineLinks(commonmarkWithAnchors))
       .use(gfm)
+      .use(links)
       .use(clipboard)
       .use(cursor)
       .use(indent)

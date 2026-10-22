@@ -320,6 +320,23 @@ body.cmd-down .markdown-body a {
   color: var(--muted);
 }
 
+/* Link reference definitions, and links with no text, shown as their source. */
+
+.markdown-body div[data-type="definition"] {
+  font: 0.86em var(--font-mono);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.markdown-body div[data-type="definition"].ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+}
+
+.markdown-body a.empty-link::before {
+  content: "[](" attr(href) ")";
+  font: 0.86em var(--font-mono);
+}
+
 /* Footnotes */
 
 .markdown-body sup[data-type="footnote_reference"],
