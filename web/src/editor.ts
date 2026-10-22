@@ -22,7 +22,6 @@ import {
   prosePluginsCtx,
 } from "@milkdown/kit/core";
 import {
-  commonmark,
   toggleStrongCommand,
   toggleEmphasisCommand,
   toggleInlineCodeCommand,
@@ -54,6 +53,7 @@ import { Plugin, TextSelection, type Command } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
 import * as Y from "yjs";
 import { ySyncPlugin, ySyncPluginKey, yUndoPlugin, undoCommand, redoCommand } from "y-prosemirror";
+import { commonmarkWithAnchors } from "./anchors";
 import { diagrams } from "./diagrams";
 import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
@@ -435,7 +435,7 @@ export class MarkdownEditor {
           attributes: { class: "markdown-body", spellcheck: "true" },
         }));
       })
-      .use(commonmark)
+      .use(commonmarkWithAnchors)
       .use(gfm)
       .use(clipboard)
       .use(cursor)

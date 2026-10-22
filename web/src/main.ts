@@ -8,6 +8,7 @@ import "@milkdown/kit/prose/gapcursor/style/gapcursor.css";
 import "./style.css";
 import { MarkdownEditor, type CommandName } from "./editor";
 import { settled } from "./diagrams";
+import { findHeading } from "./anchors";
 
 type Message =
   | { type: "ready" }
@@ -28,7 +29,11 @@ const editor = new MarkdownEditor(root, {
   changed: (dirty) => post({ type: "changed", dirty }),
   openLink(href) {
     if (href.startsWith("#")) {
-      document.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({ behavior: "smooth" });
+      // Looked up by heading text rather than by id, which could also match
+      // the page's own elements.
+      const headings = [...root.querySelectorAll(".markdown-body :is(h1, h2, h3, h4, h5, h6)")];
+      const index = findHeading(href, headings.map((h) => h.textContent ?? ""));
+      headings[index]?.scrollIntoView({ behavior: "smooth" });
       return;
     }
     post({ type: "openLink", href: new URL(href, document.baseURI).href });
