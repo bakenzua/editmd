@@ -100,9 +100,6 @@ const history: Record<"undo" | "redo", Command> = { undo: undoCommand, redo: red
 
 export type CommandName = keyof typeof commands | keyof typeof history | "heading" | "link";
 
-/** `text` with LF line endings, as a textarea holds it. */
-const lf = (text: string) => text.replace(/\r\n/g, "\n");
-
 /** The Yjs transaction origin for changes read from the file. */
 const DISK = "disk";
 
@@ -123,7 +120,6 @@ export class MarkdownEditor {
   /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
   private pendingSave: { baseline: Baseline; sourceMode: boolean } | null = null;
   private frontmatter = "";
-  private crlf = false;
   private sourceMode = false;
   /**
    * The public operations that replace content or the baseline (load, merge,
@@ -161,17 +157,20 @@ export class MarkdownEditor {
     this.richEl.addEventListener("click", (event) => this.onClick(event));
   }
 
-  /** Replace the whole document. The loaded text becomes the clean baseline. */
+  /**
+   * Replace the whole document. The loaded text becomes the clean baseline.
+   * Text comes in, and goes out, with LF line endings: the app keeps the
+   * file's own line endings and puts them back when it writes.
+   */
   load(text: string): Promise<void> {
     return this.serially(() => this.loadNow(text));
   }
 
   private async loadNow(text: string): Promise<void> {
-    this.crlf = text.includes("\r\n");
     this.baseline = { text, frontmatter: "", doc: null, state: null };
     this.pendingSave = null;
     if (this.sourceMode) {
-      this.sourceEl.value = lf(text);
+      this.sourceEl.value = text;
     } else {
       await this.mountRich(text);
     }
@@ -190,10 +189,8 @@ export class MarkdownEditor {
   private mergeNow(text: string): void {
     if (text === this.baseline.text) return;
     if (this.sourceMode) {
-      // In LF, as WebKit's textarea normalizes line endings.
-      const merged = mergeText(lf(this.baseline.text), this.sourceEl.value, lf(text), this.sourceEl.selectionStart);
+      const merged = mergeText(this.baseline.text, this.sourceEl.value, text, this.sourceEl.selectionStart);
       this.baseline = { text, frontmatter: "", doc: null, state: null };
-      this.crlf = text.includes("\r\n");
       if (merged.text !== this.sourceEl.value) {
         this.sourceEl.value = merged.text;
         this.sourceEl.setSelectionRange(merged.cursor, merged.cursor);
@@ -204,7 +201,6 @@ export class MarkdownEditor {
       const state = editTowards(this.baseline.state!, doc, DISK_CLIENT);
       const mergedFrontmatter = mergeText(this.baseline.frontmatter, this.frontmatter, frontmatter).text;
       this.baseline = { text, frontmatter, doc, state };
-      this.crlf = text.includes("\r\n");
       Y.applyUpdate(this.ydoc!, state, DISK);
       this.setFrontmatter(mergedFrontmatter);
     }
@@ -262,7 +258,7 @@ export class MarkdownEditor {
   }
 
   isDirty(): boolean {
-    if (this.sourceMode) return this.sourceEl.value !== lf(this.baseline.text);
+    if (this.sourceMode) return this.sourceEl.value !== this.baseline.text;
     const doc = this.currentDoc();
     if (!doc || !this.baseline.doc) return false;
     return !sameContent(doc, this.baseline.doc) || this.frontmatter !== this.baseline.frontmatter;
@@ -292,7 +288,7 @@ export class MarkdownEditor {
       this.frontmatterEl.hidden = true;
       this.richEl.hidden = true;
       this.sourceEl.hidden = false;
-      this.sourceEl.value = lf(text);
+      this.sourceEl.value = text;
       this.sourceEl.setSelectionRange(0, 0);
     }
     this.report();
@@ -516,8 +512,7 @@ export class MarkdownEditor {
 
   /** The current content as a baseline, as if it were saved now. */
   private capture(): Baseline {
-    let text = this.serialize();
-    if (this.crlf) text = text.replace(/\r?\n/g, "\r\n");
+    const text = this.serialize();
     if (this.sourceMode) return { text, frontmatter: "", doc: null, state: null };
     return {
       text,

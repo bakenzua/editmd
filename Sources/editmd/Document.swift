@@ -14,8 +14,10 @@ import WebKit
 @objc(Document)
 final class Document: NSDocument {
     /// The file's contents as last read from or written to disk.
-    private(set) var file = TextFile(text: "")
+    private(set) var file = TextFile()
     var text: String { file.text }
+    /// What the user has been told about saves that changed the file's encoding.
+    private(set) var conversionNotices: [String] = []
 
     private var persistence = Persistence()
     private var wakeTimer: Timer?
@@ -55,7 +57,7 @@ final class Document: NSDocument {
     // MARK: Reading and writing
 
     override func read(from data: Data, ofType typeName: String) throws {
-        guard let file = TextFile(data: data) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
+        let file = try TextFile(data: data)
         self.file = file
         // On revert the window already exists and needs the new contents.
         let directory = fileURL?.deletingLastPathComponent()
@@ -112,7 +114,7 @@ final class Document: NSDocument {
             return error
         }
         let previous = file
-        file.text = markdown
+        file = previous.replacingText(markdown)
         expectedOnDisk = inPlace ? previous : nil
         let error = await withCheckedContinuation { continuation in
             super.save(to: url, ofType: typeName, for: saveOperation) { continuation.resume(returning: $0) }
@@ -120,8 +122,12 @@ final class Document: NSDocument {
         expectedOnDisk = nil
         if error != nil {
             file = previous
-        } else if markSaved {
-            editor.bridge.markSaved(markdown)
+        } else {
+            if markSaved { editor.bridge.markSaved(markdown) }
+            if let notice = file.conversionNotice(from: previous) {
+                conversionNotices.append(notice)
+                editor.showNotice(notice)
+            }
         }
         return error
     }
@@ -151,7 +157,7 @@ final class Document: NSDocument {
     /// replaced: the last moment to notice that someone else wrote to it.
     override func write(to url: URL, ofType typeName: String, for saveOperation: NSDocument.SaveOperationType, originalContentsURL: URL?) throws {
         if let expected = expectedOnDisk, let originalContentsURL,
-           let data = try? Data(contentsOf: originalContentsURL), TextFile(data: data) != expected {
+           let data = try? Data(contentsOf: originalContentsURL), data != expected.data {
             throw ChangedOnDisk()
         }
         try super.write(to: url, ofType: typeName, for: saveOperation, originalContentsURL: originalContentsURL)
@@ -221,7 +227,7 @@ final class Document: NSDocument {
             var result: Result<(TextFile, Date?)?, Error> = .success(nil)
             NSFileCoordinator(filePresenter: presenter).coordinate(readingItemAt: url, options: [], error: &coordinationError) { url in
                 result = Result {
-                    guard let data = try? Data(contentsOf: url), let file = TextFile(data: data) else { return nil }
+                    guard let data = try? Data(contentsOf: url), let file = try? TextFile(data: data) else { return nil }
                     let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                     return (file, modified)
                 }

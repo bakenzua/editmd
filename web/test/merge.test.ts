@@ -344,18 +344,3 @@ describe("overlapping calls run in order", () => {
     expect(await ed.getMarkdown()).toBe("one\n");
   });
 });
-
-describe("CRLF in source mode", () => {
-  test("shows LF, stays clean, merges by line and saves CRLF", async () => {
-    const { ed, root } = await make("a\r\nb\r\nc\r\n");
-    await ed.toggleSource();
-    const ta = root.querySelector("textarea") as HTMLTextAreaElement;
-    expect(ta.value).toBe("a\nb\nc\n");
-    expect(ed.isDirty()).toBe(false);
-    ta.value = "A\nb\nc\n";
-    ta.dispatchEvent(new Event("input"));
-    await ed.merge("a\r\nb\r\nC\r\n");
-    expect(ta.value).toBe("A\nb\nC\n");
-    expect(await ed.getMarkdown()).toBe("A\r\nb\r\nC\r\n");
-  });
-});

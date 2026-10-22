@@ -1,4 +1,5 @@
 import AppKit
+import EditmdCore
 import WebKit
 
 /// Runs the editor page offscreen for scripted checks:
@@ -78,7 +79,7 @@ final class Headless: NSObject, NSApplicationDelegate {
             if try await !test.run() { exit(1) }
             return
         }
-        let text = try String(contentsOf: task.input, encoding: .utf8)
+        let file = try TextFile(data: Data(contentsOf: task.input))
         let directory = task.input.deletingLastPathComponent()
         let width: CGFloat
         if case .snapshot(_, _, let dark, let w) = task {
@@ -98,11 +99,11 @@ final class Headless: NSObject, NSApplicationDelegate {
         window.orderBack(nil)
         self.window = window
 
-        try await bridge.loadAndWait(text, directory: directory)
+        try await bridge.loadAndWait(file.text, directory: directory)
 
         switch task {
         case .roundtrip:
-            print(try await bridge.markdown(), terminator: "")
+            FileHandle.standardOutput.write(file.replacingText(try await bridge.markdown()).data)
         case .normalize:
             print(try await bridge.serialize(), terminator: "")
         case .snapshot(_, let out, _, _):

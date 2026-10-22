@@ -26,6 +26,8 @@ Other programs can edit the file while it is open, a coding agent for example. e
 
 If you open a file and save it without editing, the bytes on disk stay exactly as they were. Once you edit, the whole document is written out by the serializer, which normalizes some style choices: `*` bullets become `-`, table columns get padded, and a few literal characters get backslash escapes.
 
+editmd reads UTF-8, UTF-16 with a byte order mark, and Windows-1252, and saves an edited file in the encoding and line endings it came with. A file with mixed line endings gets whichever kind it used most. If an edit adds a character the encoding can't hold, such as an emoji in a Windows-1252 file, editmd saves the file as UTF-8 and tells you. It refuses to open binary files.
+
 | Shortcut | Action |
 | --- | --- |
 | Cmd-B / Cmd-I / Cmd-E | Bold, italic, inline code |
@@ -51,7 +53,7 @@ The document in each window lives in a [Yjs](https://yjs.dev) CRDT, bound to Pro
 The deciding is kept apart from the doing. The merge logic is pure functions over encoded Yjs states, and when to save, when to reread the file and what the title bar says come from a pure state machine. The editor page, `Document` and the views carry out their results. Both halves have property tests.
 
 - `Sources/editmd/` is the Swift app. `Document.swift` reads, writes and watches files, carrying out the decisions of `Persistence`. On save it merges anything newer on disk and asks the page for markdown. `EditorBridge.swift` wraps the page's `window.editmd` API, and `AssetSchemeHandler.swift` serves the page and local images over an `editmd:` URL scheme.
-- `Sources/EditmdCore/` is the app's pure core: `Persistence.swift` (the autosave and file-watching state machine) and `TextFile.swift` (decoding). `Tests/EditmdCoreTests/` checks it against a simulated editor, file and clock.
+- `Sources/EditmdCore/` is the app's pure core: `Persistence.swift` (the autosave and file-watching state machine) and `TextFile.swift` (encodings and line endings; the page only ever sees LF). `Tests/EditmdCoreTests/` checks it against a simulated editor, file and clock.
 - `web/src/editor.ts` is the editor: loading, merging, serializing, dirty tracking, source mode and formatting commands. `web/src/sync.ts` and `web/src/diff.ts` are the merge core, and `web/src/diagrams.ts` renders mermaid blocks. `web/test/` holds their unit and property tests, which run under bun with happy-dom and fast-check.
 - `scripts/` builds, installs and checks the app. The app icon is drawn by `scripts/make-icon.swift` at build time.
 

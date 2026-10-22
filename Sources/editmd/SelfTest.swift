@@ -1,4 +1,5 @@
 import AppKit
+import EditmdCore
 import WebKit
 
 /// `editmd --selftest FILE`: opens FILE through NSDocumentController like the
@@ -64,6 +65,7 @@ struct SelfTest {
         document.close()
 
         try await coEditing(in: url.deletingLastPathComponent())
+        try await fileFormats(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -153,6 +155,73 @@ struct SelfTest {
         try await until("close answered") { answer.shouldClose != nil }
         check(answer.shouldClose == true && (try onDisk()).hasPrefix("# Closing Retried"), "closing saves unsaved edits")
         document.close()
+    }
+
+    /// Files in other encodings and line endings, and files that aren't text.
+    private mutating func fileFormats(in folder: URL) async throws {
+        let file = folder.appending(path: "selftest-format.md")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let onDisk = { try Data(contentsOf: file) }
+        let windows1252 = { (text: String) in text.data(using: .windowsCP1252)! }
+        let utf16 = { (text: String) in Data([0xFF, 0xFE]) + text.data(using: .utf16LittleEndian)! }
+
+        try windows1252("# Café\r\n\r\nThé.\r\n").write(to: file)
+        var (document, page) = try await openRendered(file)
+        try await Self.save(document, to: file)
+        check(try onDisk() == windows1252("# Café\r\n\r\nThé.\r\n"), "an untouched Windows-1252 file keeps its bytes")
+        try await type("Le ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        try await Self.save(document, to: file)
+        check(try onDisk() == windows1252("# Le Café\r\n\r\nThé.\r\n"), "an edited one stays Windows-1252 with CRLF")
+        try await type("😀 ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        try await Self.save(document, to: file)
+        check(try onDisk() == Data("# 😀 Le Café\r\n\r\nThé.\r\n".utf8) && document.conversionNotices.count == 1,
+              "an edit Windows-1252 can't hold saves as UTF-8, and says so")
+        try await type("Again ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        try await Self.save(document, to: file)
+        check(try onDisk().starts(with: Data("# Again 😀".utf8)) && document.conversionNotices.count == 1, "and says so once")
+        document.close()
+
+        // UTF-16, mostly CRLF with one LF.
+        try utf16("# Über\r\n\r\nText.\n").write(to: file)
+        (document, page) = try await openRendered(file)
+        try await Self.save(document, to: file)
+        check(try onDisk() == utf16("# Über\r\n\r\nText.\n"), "an untouched UTF-16 file with mixed line endings keeps its bytes")
+        // Another program changes only the line endings. The file presenter
+        // misses a change made right after the document's own save, so wait.
+        try await Task.sleep(for: .seconds(1))
+        try utf16("# Über\n\nText.\n").write(to: file, options: .atomic)
+        try await until("line endings picked up") { document.file.data == utf16("# Über\n\nText.\n") }
+        check(!document.isDocumentEdited, "a change to line endings alone is picked up, and the document stays clean")
+        try await type("New ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        try await Self.save(document, to: file)
+        check(try onDisk() == utf16("# New Über\n\nText.\n"), "an edited UTF-16 file stays UTF-16 with its new line endings")
+        document.close()
+
+        // `open -a editmd image.png` refuses rather than showing binary as text.
+        let image = folder.appending(path: "selftest-image.png")
+        defer { try? FileManager.default.removeItem(at: image) }
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D]).write(to: image)
+        do {
+            let opened = try await NSDocumentController.shared.openDocument(withContentsOf: image, display: false).0
+            opened.close()
+            check(false, "a binary file is refused")
+        } catch {
+            check(error.localizedDescription.hasSuffix(TextFile.ReadError.binary.failureReason!),
+                  "a binary file is refused: \(error.localizedDescription)")
+        }
+    }
+
+    /// Opens `file` with a window and waits for its heading to render.
+    private func openRendered(_ file: URL) async throws -> (Document, WKWebView) {
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let page = (document.windowControllers.first as! EditorWindowController).bridge.webView
+        try await until("editor rendered") { try await js(page, "return !!document.querySelector('.ProseMirror h1')") as? Bool == true }
+        return (document, page)
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

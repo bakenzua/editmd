@@ -65,6 +65,16 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         saveStatus.show(label)
     }
 
+    /// Tells the user something about a save that went through, on a sheet.
+    /// Windows that were never shown (the self-test's) skip it.
+    func showNotice(_ message: String) {
+        guard let window, window.isVisible || window.isMiniaturized else { return }
+        let alert = NSAlert()
+        alert.messageText = "Saved in a Different Encoding"
+        alert.informativeText = message
+        alert.beginSheetModal(for: window)
+    }
+
     override func windowDidLoad() {
         super.windowDidLoad()
         window?.makeFirstResponder(bridge.webView)

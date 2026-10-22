@@ -102,12 +102,6 @@ describe("saving", () => {
     expect(await ed.getMarkdown()).toBe("# New Title\n\nBody.\n");
   });
 
-  test("CRLF files keep their line endings", async () => {
-    const { ed, type } = await make("# Title\r\n\r\nBody.\r\n");
-    type("X", 1);
-    expect(await ed.getMarkdown()).toBe("# XTitle\r\n\r\nBody.\r\n");
-  });
-
   test("markSaved makes the current content the clean baseline", async () => {
     const { ed, type, events } = await make("Hello\n");
     type("Oh, ", 1);

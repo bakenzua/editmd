@@ -264,17 +264,3 @@ struct Simulation {
         #expect(SaveLabel.none.text.isEmpty)
     }
 }
-
-@Suite struct TextFileTests {
-    @Test(arguments: Array(UInt64(1)...200)) func roundTripsAnyText(seed: UInt64) {
-        var rng = SplitMix64(state: seed)
-        let alphabet = Array("ab \n\r\téü€😀#*-")
-        let text = String((0..<Int.random(in: 0...40, using: &rng)).map { _ in alphabet.randomElement(using: &rng)! })
-        let file = TextFile(text: text, hasBOM: Bool.random(using: &rng))
-        #expect(TextFile(data: file.data) == file)
-    }
-
-    @Test func fallsBackToWindows1252() {
-        #expect(TextFile(data: Data([0x63, 0x61, 0x66, 0xE9]))?.text == "café")
-    }
-}

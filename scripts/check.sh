@@ -18,8 +18,14 @@ trap 'rm -rf "$tmp"' EXIT
 cp web/test/sample.md "$tmp/sample.md"
 
 echo "==> Untouched documents round-trip byte for byte"
-"$bin" --roundtrip "$tmp/sample.md" > "$tmp/roundtrip.md"
-cmp "$tmp/sample.md" "$tmp/roundtrip.md"
+# Also in UTF-16, and with CRLF and mixed line endings.
+iconv -f UTF-8 -t UTF-16 web/test/sample.md > "$tmp/utf16.md"
+awk '{ printf "%s\r\n", $0 }' web/test/sample.md > "$tmp/crlf.md"
+awk '{ printf "%s%s", $0, (NR % 3 ? "\r\n" : "\n") }' web/test/sample.md > "$tmp/mixed.md"
+for file in sample utf16 crlf mixed; do
+  "$bin" --roundtrip "$tmp/$file.md" > "$tmp/roundtrip.md"
+  cmp "$tmp/$file.md" "$tmp/roundtrip.md"
+done
 
 echo "==> Serialization is stable"
 "$bin" --normalize "$tmp/sample.md" > "$tmp/once.md"
