@@ -68,6 +68,7 @@ struct SelfTest {
         try await fileFormats(in: url.deletingLastPathComponent())
         try await crashRecovery(in: url.deletingLastPathComponent())
         try await links(in: url.deletingLastPathComponent())
+        try await remoteImages(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -352,6 +353,73 @@ struct SelfTest {
         case .confirm(let url): return "ask \(url.absoluteString)"
         case .ignore: return "ignore"
         }
+    }
+
+    /// Nothing loads from the network until the window allows remote images,
+    /// and allowing them loads them in place, keeping edits and undo.
+    private mutating func remoteImages(in folder: URL) async throws {
+        let server = try await PixelServer()
+        defer { server.stop() }
+        let scratch = folder.appending(path: "selftest-remote")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try PixelServer.png.write(to: scratch.appending(path: "local.png"))
+        let file = scratch.appending(path: "remote.md")
+        try """
+            # Remote
+
+            ![pixel](\(server.url("image.png"))) and ![local](local.png)
+
+            ```mermaid
+            flowchart TD
+              A@{ img: "\(server.url("diagram.png"))", label: "A", pos: "t", h: 40, constraint: "on" }
+            ```
+
+            """.write(to: file, atomically: true, encoding: .utf8)
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let editor = document.windowControllers.first as! EditorWindowController
+        let page = editor.bridge.webView
+        let run = { (body: String) in try await page.callAsyncJavaScript(body, contentWorld: .page) }
+        let loaded = { (selector: String) in
+            try await run("return document.querySelector(\(String(reflecting: selector)))?.naturalWidth ?? 0") as? Int ?? 0 > 0
+        }
+        // An image the page asks for itself, bypassing its own placeholder.
+        let probe = { (path: String) in
+            try await run("""
+                const image = new Image();
+                image.src = \(String(reflecting: server.url(path)));
+                return await new Promise((done) => { image.onload = () => done(true); image.onerror = () => done(false) })
+                """) as? Bool ?? false
+        }
+        try await until("local image shown") { try await loaded(".image img") }
+        // Mermaid waits for an image shape's image, so the diagram can't
+        // render until remote images are allowed.
+        try await until("diagram tried") { try await run("await editmd.settled(); return document.querySelector('.diagram').childElementCount") as? Int ?? 0 > 0 }
+        let probed = try await probe("probe.png")
+        try await Task.sleep(for: .milliseconds(300))
+        check(server.requests.isEmpty && !probed, "a document with remote images loads nothing from the network")
+        check(
+            try await js(page, "return document.querySelector('.remote-image')?.textContent") as? String == "pixel",
+            "a blocked image shows its alt text"
+        )
+
+        try await type("Kept ", intoFirst: "h1", page)
+        try await until("edit reported") { document.isDocumentEdited }
+        let item = NSMenuItem(title: "", action: #selector(EditorWindowController.loadRemoteImages(_:)), keyEquivalent: "")
+        check(editor.validateMenuItem(item), "Load Remote Images is offered")
+        editor.loadRemoteImages(item)
+        try await until("remote image shown") { try await loaded(".image img[src^='http']") }
+        try await until("diagram rendered") { try await run("return !!document.querySelector('.diagram svg image')") as? Bool == true }
+        check(server.requests.contains("/image.png") && server.requests.contains("/diagram.png"), "Load Remote Images fetches them")
+        check(try await probe("probe.png"), "and lets the page load others")
+        check(!editor.validateMenuItem(item), "and is then done for the window")
+        let heading = { try await run("return document.querySelector('.ProseMirror h1').textContent") as? String }
+        check(try await heading() == "Kept Remote" && document.isDocumentEdited, "loading them keeps unsaved edits")
+        editor.undoEdit(nil)
+        try await until("undo reported") { !document.isDocumentEdited }
+        check(try await heading() == "Remote", "and undo history")
+        document.close()
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

@@ -27,6 +27,8 @@ final class EditorBridge: NSObject {
     private var queued: [() -> Void] = []
     /// What relative paths resolve against.
     private var directory: URL?
+    /// Whether this window has been allowed to load remote images.
+    private(set) var remoteImagesAllowed = false
 
     static var webRoot: URL {
         Bundle.main.resourceURL!.appending(path: "web")
@@ -41,7 +43,14 @@ final class EditorBridge: NSObject {
         webView.navigationDelegate = self
         webView.allowsMagnification = true
         webView.setValue(false, forKey: "drawsBackground")
-        webView.load(URLRequest(url: AssetSchemeHandler.pageURL))
+        Task { [weak self] in
+            guard let self else { return }
+            let controller = webView.configuration.userContentController
+            await RemoteContentBlocker.install(on: controller)
+            // Allowed while the rules compiled: take them back off.
+            if remoteImagesAllowed { RemoteContentBlocker.uninstall(from: controller) }
+            webView.load(URLRequest(url: AssetSchemeHandler.pageURL))
+        }
     }
 
     // MARK: API
@@ -112,6 +121,14 @@ final class EditorBridge: NSObject {
 
     func focus() {
         call("editmd.focus()")
+    }
+
+    /// Let this window load remote images, and show the ones it blocked
+    /// without reloading the document.
+    func allowRemoteImages() {
+        remoteImagesAllowed = true
+        RemoteContentBlocker.uninstall(from: webView.configuration.userContentController)
+        whenReady { [self] in call("editmd.allowRemoteImages()") }
     }
 
     /// Load and wait until the page has rendered the document.
@@ -195,6 +212,7 @@ extension EditorBridge: WKNavigationDelegate {
         ready = false
         loaded = false
         webView.load(URLRequest(url: AssetSchemeHandler.pageURL))
+        if remoteImagesAllowed { allowRemoteImages() }
         onCrash?()
     }
 }

@@ -104,6 +104,7 @@ enum MainMenu {
     private static func view() -> NSMenu {
         let menu = NSMenu(title: "View")
         menu.addItem(withTitle: "Show Markdown Source", action: #selector(EditorWindowController.toggleSourceMode(_:)), keyEquivalent: "/")
+        menu.addItem(withTitle: "Load Remote Images", action: #selector(EditorWindowController.loadRemoteImages(_:)), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Actual Size", action: #selector(EditorWindowController.actualSize(_:)), keyEquivalent: "0")
         menu.addItem(withTitle: "Zoom In", action: #selector(EditorWindowController.zoomIn(_:)), keyEquivalent: "=")

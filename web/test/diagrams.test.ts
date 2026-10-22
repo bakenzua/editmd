@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { editorViewCtx } from "@milkdown/kit/core";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { MarkdownEditor } from "../src/editor";
-import { setRenderer, settled } from "../src/diagrams";
+import { rerenderAll, setRenderer, settled } from "../src/diagrams";
 
 const rendered: string[] = [];
 beforeAll(() =>
@@ -76,5 +76,17 @@ describe("mermaid diagrams", () => {
     const { ed } = await make(diagram);
     expect(ed.isDirty()).toBe(false);
     expect(ed.serialize()).toBe(diagram);
+  });
+});
+
+describe("re-rendering", () => {
+  test("rerenderAll renders unchanged diagrams again, as allowing remote images needs", async () => {
+    const { root } = await make("```mermaid\ngraph LR\n  Again --> Twice\n```\n");
+    const count = () => rendered.filter((s) => s.includes("Again")).length;
+    expect(count()).toBe(1);
+    rerenderAll();
+    await settled();
+    expect(count()).toBe(2);
+    root.remove();
   });
 });

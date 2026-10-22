@@ -55,6 +55,7 @@ import * as Y from "yjs";
 import { ySyncPlugin, ySyncPluginKey, yUndoPlugin, undoCommand, redoCommand } from "y-prosemirror";
 import { commonmarkWithAnchors } from "./anchors";
 import { diagrams } from "./diagrams";
+import { remoteImages } from "./remote";
 import { joinFrontmatter, sameContent, splitFrontmatter } from "./doc";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -442,6 +443,7 @@ export class MarkdownEditor {
       .use(indent)
       .use(trailing)
       .use(diagrams)
+      .use(remoteImages)
       .use(changeReporter)
       .create();
     this.editor = editor;

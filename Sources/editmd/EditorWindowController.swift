@@ -161,6 +161,9 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         Task { sourceMode = await bridge.toggleSource() }
     }
 
+    /// Remote images are blocked until asked for, one window at a time.
+    @objc func loadRemoteImages(_ sender: Any?) { bridge.allowRemoteImages() }
+
     @objc func zoomIn(_ sender: Any?) { setZoom(bridge.webView.pageZoom * 1.1) }
     @objc func zoomOut(_ sender: Any?) { setZoom(bridge.webView.pageZoom / 1.1) }
     @objc func actualSize(_ sender: Any?) { setZoom(1) }
@@ -219,6 +222,8 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
             return true
         case #selector(formatSelection(_:)), #selector(editLink(_:)):
             return !sourceMode
+        case #selector(loadRemoteImages(_:)):
+            return !bridge.remoteImagesAllowed
         default:
             return true
         }

@@ -56,6 +56,11 @@ export function settled(): Promise<void> {
 const views = new Set<CodeBlockView>();
 darkQuery?.addEventListener("change", () => views.forEach((view) => view.render(true)));
 
+/** Render every diagram again, for when what it may load has changed. */
+export function rerenderAll(): void {
+  views.forEach((view) => view.render(true, true));
+}
+
 class CodeBlockView implements NodeView {
   readonly dom: HTMLElement;
   readonly contentDOM: HTMLElement;
@@ -106,13 +111,13 @@ class CodeBlockView implements NodeView {
     views.delete(this);
   }
 
-  /** Render the diagram if the source or theme changed since last time. */
-  render(immediately = false): void {
+  /** Render the diagram if the source or theme changed since last time, or if `force`d. */
+  render(immediately = false, force = false): void {
     clearTimeout(this.timer);
     if (!isDiagram(this.node)) return;
     const source = this.node.textContent;
     const dark = isDark();
-    if (this.rendered?.source === source && this.rendered.dark === dark) return;
+    if (!force && this.rendered?.source === source && this.rendered.dark === dark) return;
     const run = () => {
       this.rendered = { source, dark };
       if (!source.trim()) {
