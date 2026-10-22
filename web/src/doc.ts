@@ -2,9 +2,10 @@
 
 import { Mark, type Node as ProseNode } from "@milkdown/kit/prose/model";
 
-const FRONTMATTER = /^---[ \t]*\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/;
+/** A leading YAML (`---`) or TOML (`+++`) block, which may be empty. */
+const FRONTMATTER = /^(?:---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?(?:---|\.\.\.)|\+\+\+[ \t]*\r?\n(?:[\s\S]*?\r?\n)?\+\+\+)[ \t]*(?:\r?\n|$)/;
 
-/** Split a leading YAML front matter block off the markdown body. */
+/** Split a leading YAML or TOML front matter block off the markdown body. */
 export function splitFrontmatter(text: string): { frontmatter: string; body: string } {
   const match = FRONTMATTER.exec(text);
   if (!match) return { frontmatter: "", body: text };

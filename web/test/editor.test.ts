@@ -38,6 +38,26 @@ describe("front matter", () => {
       body: "# Hi\n",
     });
   });
+  test("splits a leading TOML block", () => {
+    expect(splitFrontmatter('+++\ntags = ["a"]\n[table]\n+++\n\ntext\n')).toEqual({
+      frontmatter: '+++\ntags = ["a"]\n[table]\n+++\n',
+      body: "\ntext\n",
+    });
+  });
+  test("splits an empty block", () => {
+    expect(splitFrontmatter("---\n---\n\ntext\n")).toEqual({ frontmatter: "---\n---\n", body: "\ntext\n" });
+    expect(splitFrontmatter("+++\n+++\n")).toEqual({ frontmatter: "+++\n+++\n", body: "" });
+  });
+  test("does not mix the YAML and TOML fences", () => {
+    expect(splitFrontmatter("+++\na = 1\n---\n").frontmatter).toBe("");
+    expect(splitFrontmatter("---\na: 1\n+++\n").frontmatter).toBe("");
+  });
+  test("TOML is saved verbatim, without markdown escapes", async () => {
+    const toml = '+++\ntags = ["a"]\n[table]\n+++\n';
+    const { ed, root } = await make(toml + "\ntext\n");
+    expect((root.querySelector("pre.frontmatter") as HTMLElement).textContent).toBe(toml);
+    expect(serialized(ed)).toBe(toml + "\ntext\n");
+  });
   test("leaves documents without it alone", () => {
     expect(splitFrontmatter("# Hi\n---\n")).toEqual({ frontmatter: "", body: "# Hi\n---\n" });
   });
