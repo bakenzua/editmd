@@ -113,6 +113,20 @@ struct SelfTest {
         try await until("atomic write shown") { try await shown().contains("Third.") }
         check(!document.isDocumentEdited, "an atomic replacement shows up too")
 
+        // An agent whose hook reports its edit gets the change highlighted as its own.
+        let hook = #"{"session_id": "selftest", "cwd": "\#(scratch.path)", "hook_event_name": "PreToolUse", "tool_input": {"file_path": "coedit.md"}}"#
+        try reportEdit(hook, as: "Selftest agent")
+        try await until("report received") { AgentEdits.shared.author(ofChangeTo: file)?.name == "Selftest agent" }
+        try "# Title\n\nFirst paragraph.\n\nSecond paragraph, by an agent.\n\nThird, reported.\n".write(to: file, atomically: true, encoding: .utf8)
+        try await until("reported write shown") { try await shown().contains("reported") }
+        let highlighted = try await js(page, "return [...document.querySelectorAll('.agent-change')].map(e => e.className.split(' ').at(-1) + ':' + e.textContent).join('|')") as? String
+        let legend = try await js(page, "return [...document.querySelectorAll('.agent-legend:not([hidden]) .agent-name')].map(e => e.firstChild.textContent).join('|')") as? String
+        check(
+            highlighted == "agent-unknown:, by an agent|agent-0:, reported" && legend == "Selftest agent|Outside edit",
+            "a reported edit is highlighted and named, apart from unreported ones (\(highlighted ?? "none"); \(legend ?? "none"))"
+        )
+        try reportEdit(hook.replacingOccurrences(of: "PreToolUse", with: "PostToolUse"), as: "Selftest agent")
+
         // The user types while the agent edits another paragraph.
         try await type("My ", intoFirst: "h1", page)
         try await until("edit reported") { document.isDocumentEdited }
@@ -547,6 +561,20 @@ struct SelfTest {
             document.execCommand('insertText', false, \(String(reflecting: text)));
             return true
             """)
+    }
+
+    /// Runs `editmd --report-edit` the way an agent's tool hook does.
+    private func reportEdit(_ payload: String, as name: String) throws {
+        let process = Process()
+        process.executableURL = Bundle.main.executableURL
+        process.arguments = ["--report-edit"]
+        process.environment = ["EDITMD_AGENT_NAME": name]
+        let input = Pipe()
+        process.standardInput = input
+        try process.run()
+        try input.fileHandleForWriting.write(contentsOf: Data(payload.utf8))
+        try input.fileHandleForWriting.close()
+        process.waitUntilExit()
     }
 
     private func menuItem(_ command: String) -> NSMenuItem {

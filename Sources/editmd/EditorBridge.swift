@@ -84,11 +84,17 @@ final class EditorBridge: NSObject {
         try await webView.callAsyncJavaScript("return editmd.serialize()", contentWorld: .page) as? String ?? ""
     }
 
-    /// The file now holds `text`, written by someone else: merge it in.
-    func merge(_ text: String) async throws {
+    /// The file now holds `text`, written by someone else (`author`, if an
+    /// agent reported it): merge it in.
+    func merge(_ text: String, author: AgentAuthor?) async throws {
         // Before the page has a document there are no edits to keep: just show `text`.
         guard loaded else { return load(text, directory: directory) }
-        _ = try await webView.callAsyncJavaScript("await editmd.merge(text)", arguments: ["text": text], contentWorld: .page)
+        let authorArgument: Any = author.map { ["id": $0.id, "name": $0.name] } ?? NSNull()
+        _ = try await webView.callAsyncJavaScript(
+            "await editmd.merge(text, author)",
+            arguments: ["text": text, "author": authorArgument],
+            contentWorld: .page
+        )
     }
 
     func markSaved(_ text: String) {

@@ -215,7 +215,7 @@ final class Document: NSDocument {
     private func mergeFromDisk() async throws {
         guard let fileURL, let editor, let disk = try await Self.read(fileURL, presenter: self) else { return }
         guard disk.file != file else { return }
-        try await editor.bridge.merge(disk.file.text)
+        try await editor.bridge.merge(disk.file.text, author: AgentEdits.shared.author(ofChangeTo: fileURL))
         file = disk.file
         fileModificationDate = disk.modified
     }

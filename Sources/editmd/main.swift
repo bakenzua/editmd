@@ -1,5 +1,10 @@
 import AppKit
 
+// `editmd --report-edit`, run by agents' tool hooks (see AgentEdits).
+if CommandLine.arguments.dropFirst().first == "--report-edit" {
+    AgentEdits.reportFromHook()
+}
+
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let delegate: NSApplicationDelegate

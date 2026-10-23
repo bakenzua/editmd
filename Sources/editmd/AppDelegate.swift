@@ -6,6 +6,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Create the shared controller before AppKit makes a default one.
         _ = NSDocumentController.shared
         NSApp.mainMenu = MainMenu.make()
+        // Start listening for agents' reports before any file can change.
+        _ = AgentEdits.shared
     }
 
     func applicationShouldOpenUntitledFile(_ sender: NSApplication) -> Bool {
