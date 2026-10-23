@@ -218,9 +218,22 @@ function tooltip(highlight: Highlight): string {
   return `Deleted by ${highlight.agent.name}, ${time}:\n${text}`;
 }
 
+const MINIMIZED = "agent-legend-minimized";
+
+function remembered(): boolean {
+  try {
+    return localStorage.getItem(MINIMIZED) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** The floating list of agents with highlights in the document. */
 class Legend {
   readonly element: HTMLElement;
+  /** Shrunk to a pill of colored dots. Remembered across windows where storage allows. */
+  private minimized = remembered();
+  private counts = new Map<Agent, number>();
 
   constructor(private readonly doc: Document, private readonly actions: LegendActions) {
     this.element = doc.createElement("aside");
@@ -229,9 +242,40 @@ class Legend {
   }
 
   show(counts: Map<Agent, number>): void {
+    this.counts = counts;
     // In order of arrival, with changes nobody reported last.
     const agents = [...counts.keys()].sort((a, b) => a.index - b.index);
     this.element.hidden = agents.length === 0;
+    this.element.classList.toggle("minimized", this.minimized);
+    if (this.minimized) {
+      const pill = this.doc.createElement("button");
+      pill.className = "agent-pill";
+      pill.title = "Show agents";
+      for (const agent of agents) {
+        const dot = this.doc.createElement("span");
+        dot.className = `agent-dot ${colorClass(agent)}`;
+        dot.title = agent.name;
+        pill.append(dot);
+      }
+      const total = this.doc.createElement("span");
+      total.className = "agent-count";
+      total.textContent = String([...counts.values()].reduce((sum, n) => sum + n, 0));
+      pill.append(total);
+      pill.addEventListener("click", () => this.minimize(false));
+      this.element.replaceChildren(pill);
+      return;
+    }
+    const header = this.doc.createElement("div");
+    header.className = "agent-header";
+    const title = this.doc.createElement("span");
+    title.textContent = "Agents";
+    const minimize = this.doc.createElement("button");
+    minimize.className = "agent-minimize";
+    minimize.title = "Minimize";
+    minimize.setAttribute("aria-label", "Minimize");
+    minimize.textContent = "–";
+    minimize.addEventListener("click", () => this.minimize(true));
+    header.append(title, minimize);
     const rows: HTMLElement[] = agents.map((agent) => {
       const row = this.doc.createElement("div");
       row.className = `agent-row ${colorClass(agent)}`;
@@ -266,7 +310,17 @@ class Legend {
       all.addEventListener("click", () => this.actions.clear(null));
       rows.push(all);
     }
-    this.element.replaceChildren(...rows);
+    this.element.replaceChildren(header, ...rows);
+  }
+
+  private minimize(minimized: boolean): void {
+    this.minimized = minimized;
+    try {
+      localStorage.setItem(MINIMIZED, minimized ? "1" : "");
+    } catch {
+      // No storage: it just isn't remembered.
+    }
+    this.show(this.counts);
   }
 
   /** Swap the name for a field to rename the agent: Return keeps it, Escape doesn't. */

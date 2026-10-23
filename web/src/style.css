@@ -528,6 +528,51 @@ body.cmd-down .markdown-body a {
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
+.agent-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.05rem 0 0.1rem 0.4rem;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.agent-minimize {
+  width: 1.4rem;
+  height: 1.4rem;
+  color: var(--muted) !important;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.agent-legend.minimized {
+  padding: 0.2rem;
+  border-radius: 999px;
+}
+
+.agent-pill {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.25rem 0.55rem !important;
+  border-radius: 999px !important;
+}
+
+.agent-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--agent);
+}
+
+.agent-pill .agent-count {
+  margin: 0;
+  padding-left: 0.2rem;
+}
+
 .agent-row {
   display: flex;
   align-items: center;

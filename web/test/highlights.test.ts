@@ -206,4 +206,25 @@ describe("highlights", () => {
     expect(t.titles()).toEqual(["Planner"]);
     expect(t.renamed).toEqual([]);
   });
+
+  test("the legend minimizes to a pill of colored dots, and stays that way", async () => {
+    localStorage.clear();
+    const t = await make("One.\n\nTwo.\n");
+    await t.ed.merge("One!\n\nTwo.\n", claude);
+    (t.root.querySelector(".agent-minimize") as HTMLElement).click();
+    expect(t.legend()).toEqual([]);
+    const dots = () => [...t.root.querySelectorAll(".agent-pill .agent-dot")].map(colorOf);
+    expect(dots()).toEqual(["agent-0"]);
+    await t.ed.merge("One!\n\nTwo?\n", codex);
+    expect(dots()).toEqual(["agent-0", "agent-1"]);
+    expect(t.root.querySelector(".agent-pill .agent-count")!.textContent).toBe("2");
+
+    const other = await make("Three.\n");
+    await other.ed.merge("Three!\n", claude);
+    expect(other.legend()).toEqual([]);
+
+    (t.root.querySelector(".agent-pill") as HTMLElement).click();
+    expect(t.legend()).toEqual(["Claude · notes1", "Codex · notes1"]);
+    localStorage.clear();
+  });
 });
