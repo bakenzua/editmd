@@ -13,6 +13,14 @@
   --font-body: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
   --measure: 46rem;
+  /* Agent highlight colors, assigned in the order agents first edit the file. */
+  --agent-0: #8250df;
+  --agent-1: #1a7f37;
+  --agent-2: #bc4c00;
+  --agent-3: #bf3989;
+  --agent-4: #0969da;
+  --agent-5: #1b7c83;
+  --agent-unknown: #6e7781;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -26,6 +34,13 @@
     --accent: #4493f8;
     --mark: #6b5a1d;
     --danger: #ff7b72;
+    --agent-0: #ab7df8;
+    --agent-1: #3fb950;
+    --agent-2: #f0883e;
+    --agent-3: #f778ba;
+    --agent-4: #4493f8;
+    --agent-5: #39c5cf;
+    --agent-unknown: #8b949e;
   }
 }
 
@@ -424,4 +439,126 @@ body.cmd-down .markdown-body a {
 
 .markdown-body .diagram-error {
   color: var(--danger);
+}
+
+/* Changes other programs made to the file, colored by the agent that made
+   them, with a legend listing who changed what. */
+
+.agent-0 { --agent: var(--agent-0); }
+.agent-1 { --agent: var(--agent-1); }
+.agent-2 { --agent: var(--agent-2); }
+.agent-3 { --agent: var(--agent-3); }
+.agent-4 { --agent: var(--agent-4); }
+.agent-5 { --agent: var(--agent-5); }
+.agent-unknown { --agent: var(--agent-unknown); }
+
+.markdown-body .agent-change {
+  background: color-mix(in srgb, var(--agent) 18%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--agent) 70%, transparent);
+  border-radius: 2px;
+}
+
+/* A tint that reaches a little past the block's left edge, ending in a bar. */
+.markdown-body .agent-block {
+  --tint: color-mix(in srgb, var(--agent) 13%, transparent);
+  background: var(--tint);
+  box-shadow: -6px 0 0 var(--tint), -8px 0 0 var(--agent);
+}
+
+.markdown-body .agent-deleted {
+  cursor: help;
+}
+
+.markdown-body .agent-deleted.inline {
+  display: inline-block;
+  width: 2px;
+  height: 1.1em;
+  margin: 0 1px;
+  vertical-align: text-bottom;
+  background: var(--agent);
+}
+
+.markdown-body .agent-deleted.between {
+  height: 0;
+  margin: 0.2rem 0;
+  border-top: 2px dashed color-mix(in srgb, var(--agent) 70%, transparent);
+}
+
+.agent-legend {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: min(18rem, calc(100vw - 2rem));
+  padding: 0.35rem;
+  font: 12px/1.4 var(--font-body);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 0.12);
+}
+
+.agent-legend button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.agent-legend button:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.agent-row {
+  display: flex;
+  align-items: center;
+}
+
+.agent-name {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  padding: 0.2rem 0.4rem;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-name::before {
+  content: "";
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--agent);
+}
+
+.agent-count {
+  margin-left: auto;
+  padding-left: 0.5rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-clear {
+  flex: none;
+  width: 1.4rem;
+  height: 1.4rem;
+  color: var(--muted) !important;
+}
+
+.agent-clear-all {
+  margin-top: 2px;
+  padding: 0.2rem 0.4rem;
+  color: var(--muted) !important;
+  text-align: left;
 }

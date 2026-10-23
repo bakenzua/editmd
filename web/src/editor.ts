@@ -51,6 +51,7 @@ import { $prose } from "@milkdown/kit/utils";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { Plugin, TextSelection, type Command } from "@milkdown/kit/prose/state";
 import type { Node as ProseNode } from "@milkdown/kit/prose/model";
+import type { EditorView } from "@milkdown/kit/prose/view";
 import * as Y from "yjs";
 import { ySyncPlugin, ySyncPluginKey, yUndoPlugin, undoCommand, redoCommand } from "y-prosemirror";
 import { commonmarkWithAnchors } from "./anchors";
@@ -62,6 +63,8 @@ import { joinFrontmatter, sameContent, splitFrontmatter, type Matches } from "./
 import { FrontmatterBox } from "./frontmatter";
 import { insertImages, insertImagesInSource, type Image } from "./images";
 import { BlockSerializer } from "./serialize";
+import { changes } from "./changes";
+import { AgentHighlights, Agents, type Author } from "./highlights";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
 export { splitFrontmatter } from "./doc";
@@ -129,6 +132,9 @@ export class MarkdownEditor {
   /** What the last `getMarkdown` handed out, which becomes the baseline once saved. */
   private pendingSave: { baseline: Baseline; sourceMode: boolean } | null = null;
   private sourceMode = false;
+  /** Who has changed the file from outside, and the highlights on their changes. */
+  private readonly agents: Agents;
+  private highlights: AgentHighlights | null = null;
   /**
    * The public operations that replace content or the baseline (load, merge,
    * getMarkdown, markSaved, toggleSource) run one at a time, in order. Each
@@ -153,7 +159,12 @@ export class MarkdownEditor {
     this.sourceEl.hidden = true;
     this.sourceEl.addEventListener("input", () => this.report());
 
-    root.append(this.frontmatter.element, this.richEl, this.sourceEl);
+    this.agents = new Agents(doc, {
+      reveal: (agent) => this.withView((view) => this.highlights?.reveal(view, agent)),
+      clear: (agent) => this.withView((view) => this.highlights?.clear(view, agent)),
+    });
+
+    root.append(this.frontmatter.element, this.richEl, this.sourceEl, this.agents.legend.element);
     this.richEl.addEventListener("click", (event) => this.onClick(event));
   }
 
@@ -180,13 +191,14 @@ export class MarkdownEditor {
   /**
    * The file now holds `text`, written by someone else. Their changes are
    * merged into the document, keeping any unsaved edits, and `text` becomes
-   * the clean baseline.
+   * the clean baseline. In the rich editor their changes are highlighted as
+   * `author`'s, or as an unknown program's when null.
    */
-  merge(text: string): Promise<void> {
-    return this.serially(() => this.mergeNow(text));
+  merge(text: string, author: Author | null = null): Promise<void> {
+    return this.serially(() => this.mergeNow(text, author));
   }
 
-  private mergeNow(text: string): void {
+  private mergeNow(text: string, author: Author | null): void {
     if (text === this.baseline.text) return;
     if (this.sourceMode) {
       const merged = mergeText(this.baseline.text, this.sourceEl.value, text, this.sourceEl.selectionStart);
@@ -201,8 +213,10 @@ export class MarkdownEditor {
       const state = editTowards(this.baseline.state!, doc, DISK_CLIENT);
       const mergedFrontmatter = mergeText(this.baseline.frontmatter, this.frontmatter.text, frontmatter).text;
       this.baseline = { text, frontmatter, doc, state };
+      const before = this.currentDoc()!;
       Y.applyUpdate(this.ydoc!, state, DISK);
       this.frontmatter.update(mergedFrontmatter);
+      this.withView((view) => this.highlights?.add(view, this.agents.agent(author), changes(before, view.state.doc)));
     }
     this.report();
   }
@@ -474,10 +488,12 @@ export class MarkdownEditor {
       const ydoc = new Y.Doc();
       Y.applyUpdate(ydoc, base, DISK);
       if (body !== clean.body) syncFragment(ydoc, view.state.doc);
+      const highlights = new AgentHighlights(ydoc, (counts) => this.agents.legend.show(counts));
       const plugins = [
         ySyncPlugin(ydoc.getXmlFragment(FRAGMENT)),
         yUndoPlugin(),
         keymap({ "Mod-z": undoCommand, "Mod-y": redoCommand, "Shift-Mod-z": redoCommand }),
+        highlights.plugin,
       ];
       // First, so ySync writes each edit to Yjs before plugins that react to
       // it (heading ids) dispatch their own changes, which are kept out of
@@ -500,6 +516,7 @@ export class MarkdownEditor {
 
       this.baseline.state = base;
       this.ydoc = ydoc;
+      this.highlights = highlights;
     });
   }
 
@@ -510,6 +527,9 @@ export class MarkdownEditor {
     this.serializer = null;
     this.ydoc?.destroy();
     this.ydoc = null;
+    // Highlights are anchored in the Yjs document, so they go with it.
+    this.highlights = null;
+    this.agents.legend.show(new Map());
     this.richEl.replaceChildren();
   }
 
@@ -531,6 +551,10 @@ export class MarkdownEditor {
       doc: this.currentDoc(),
       state: this.ydoc ? Y.encodeStateAsUpdate(this.ydoc) : null,
     };
+  }
+
+  private withView(action: (view: EditorView) => void): void {
+    this.editor?.action((ctx) => action(ctx.get(editorViewCtx)));
   }
 
   private currentDoc(): ProseNode | null {

@@ -11,6 +11,7 @@ import { rerenderAll, settled } from "./diagrams";
 import { findHeading } from "./anchors";
 import { setRemoteImagesAllowed } from "./remote";
 import type { Image } from "./images";
+import type { Author } from "./highlights";
 
 type Message =
   | { type: "ready" }
@@ -80,8 +81,11 @@ const api = {
     editor.focus();
   },
   setBase,
-  /** The file changed on disk; fold its new text into the document. */
-  merge: (text: string) => editor.merge(text),
+  /**
+   * The file changed on disk; fold its new text into the document. `author`
+   * is the agent that reported the edit, if any.
+   */
+  merge: (text: string, author: Author | null = null) => editor.merge(text, author),
   getMarkdown: () => editor.getMarkdown(),
   serialize: () => editor.serialize(),
   collapseSelection: () => editor.collapseSelection(),
