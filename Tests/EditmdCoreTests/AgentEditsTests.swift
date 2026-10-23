@@ -87,3 +87,27 @@ import Testing
         #expect(AgentEditClaims.key(for: "/tmp/../tmp/x.md") == AgentEditClaims.key(for: "/private/tmp/x.md"))
     }
 }
+
+@Suite struct AgentProcessTests {
+    func agent(_ pid: Int32, _ command: String, _ directory: String) -> AgentProcess {
+        AgentProcess(pid: pid, started: 7, command: command, directory: directory)
+    }
+
+    @Test func theAgentWorkingAboveTheFile() {
+        let found = AgentProcess.author(ofChangeTo: "/repo/docs/plan.md", among: [
+            agent(1, "claude", "/repo"), agent(2, "zsh", "/repo/docs"), agent(3, "codex", "/other"),
+        ])
+        #expect(found == AgentAuthor(id: "process:1:7", name: "Claude · repo"))
+    }
+
+    @Test func theDeepestFolderWins() {
+        let found = AgentProcess.author(ofChangeTo: "/repo/docs/plan.md", among: [agent(1, "claude", "/repo"), agent(2, "codex", "/repo/docs")])
+        #expect(found?.name == "Codex · docs")
+    }
+
+    @Test func nobodyWhenAmbiguousOrAbsent() {
+        #expect(AgentProcess.author(ofChangeTo: "/repo/a.md", among: [agent(1, "claude", "/repo"), agent(2, "claude", "/repo")]) == nil)
+        #expect(AgentProcess.author(ofChangeTo: "/repo/a.md", among: [agent(1, "claude", "/rep")]) == nil)
+        #expect(AgentProcess.author(ofChangeTo: "/repo/a.md", among: []) == nil)
+    }
+}

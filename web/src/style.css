@@ -562,6 +562,19 @@ body.cmd-down .markdown-body a {
   font-variant-numeric: tabular-nums;
 }
 
+.agent-rename {
+  flex: 1;
+  min-width: 0;
+  margin: 0 0.1rem;
+  padding: 0.15rem 0.35rem;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  outline: none;
+}
+
 .agent-clear {
   flex: none;
   width: 1.4rem;

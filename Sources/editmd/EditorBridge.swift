@@ -15,6 +15,8 @@ final class EditorBridge: NSObject {
     /// Called with every link the page asks to open or WebKit tries to
     /// follow, with `editmd://file/` URLs turned back into file URLs.
     var onOpenLink: ((URL) -> Void)?
+    /// Called when the user renames an agent in the legend.
+    var onRenameAgent: ((_ id: String, _ name: String) -> Void)?
     /// Called when the page's web content process dies. The page reloads
     /// empty, and stays without a document until the owner loads one.
     var onCrash: (() -> Void)?
@@ -95,6 +97,11 @@ final class EditorBridge: NSObject {
             arguments: ["text": text, "author": authorArgument],
             contentWorld: .page
         )
+    }
+
+    /// Show the agent with this id under `name`.
+    func renameAgent(id: String, name: String) {
+        whenReady { [self] in call("editmd.renameAgent(id, name)", ["id": id, "name": name]) }
     }
 
     func markSaved(_ text: String) {
@@ -199,6 +206,8 @@ final class EditorBridge: NSObject {
             actions.forEach { $0() }
         case "changed":
             onChange?(body["dirty"] as? Bool ?? false)
+        case "renameAgent":
+            if let id = body["id"] as? String, let name = body["name"] as? String { onRenameAgent?(id, name) }
         case "openLink":
             if let href = body["href"] as? String, let url = URL(string: href) { openLink(url) }
         default:

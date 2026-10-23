@@ -16,7 +16,8 @@ import type { Author } from "./highlights";
 type Message =
   | { type: "ready" }
   | { type: "changed"; dirty: boolean }
-  | { type: "openLink"; href: string };
+  | { type: "openLink"; href: string }
+  | { type: "renameAgent"; id: string; name: string };
 
 declare global {
   interface Window {
@@ -30,6 +31,7 @@ const post = (message: Message) => window.webkit?.messageHandlers?.editmd?.postM
 const root = document.getElementById("editor")!;
 const editor = new MarkdownEditor(root, {
   changed: (dirty) => post({ type: "changed", dirty }),
+  renameAgent: (id, name) => post({ type: "renameAgent", id, name }),
   openLink(href) {
     if (href.startsWith("#")) {
       // Looked up by heading text rather than by id, which could also match
@@ -86,6 +88,8 @@ const api = {
    * is the agent that reported the edit, if any.
    */
   merge: (text: string, author: Author | null = null) => editor.merge(text, author),
+  /** An agent was renamed, perhaps in another window. */
+  renameAgent: (id: string, name: string) => editor.renameAgent(id, name),
   getMarkdown: () => editor.getMarkdown(),
   serialize: () => editor.serialize(),
   collapseSelection: () => editor.collapseSelection(),

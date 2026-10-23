@@ -46,6 +46,7 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
             (self?.document as? Document)?.contentChanged(dirty: dirty)
         }
         bridge.onOpenLink = { [weak self] url in LinkOpener.open(url, from: self?.window) }
+        bridge.onRenameAgent = { id, name in AgentEdits.shared.rename(id: id, to: name) }
         bridge.onCrash = { [weak self] in
             (self?.document as? Document)?.editorCrashed()
         }

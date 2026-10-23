@@ -44,6 +44,14 @@ export class Agents {
     this.legend = new Legend(doc, actions);
   }
 
+  /** Call the agent with this id `name` from now on. False if it is not one seen here. */
+  rename(id: string, name: string): boolean {
+    const agent = this.known.get(id);
+    if (!agent) return false;
+    agent.name = name;
+    return true;
+  }
+
   /** The agent for `author`, named apart from any other with the same name. */
   agent(author: Author | null): Agent {
     if (!author?.id) return UNKNOWN;
@@ -60,6 +68,8 @@ export class Agents {
 export type LegendActions = {
   /** Scroll to the next change by `agent`. */
   reveal(agent: Agent): void;
+  /** The user gave `agent` a new name. */
+  rename(agent: Agent, name: string): void;
   /** Remove `agent`'s highlights, or every highlight. */
   clear(agent: Agent | null): void;
 };
@@ -131,7 +141,8 @@ export class AgentHighlights {
     window.scrollBy({ top: top - window.innerHeight / 2, behavior: "smooth" });
   }
 
-  private refresh(view: EditorView): void {
+  /** Draw the highlights again, after an agent's name changed. */
+  refresh(view: EditorView): void {
     view.dispatch(view.state.tr.setMeta(key, true).setMeta("addToHistory", false));
     const counts = new Map<Agent, number>();
     for (const { highlight } of this.positions(view.state)) counts.set(highlight.agent, (counts.get(highlight.agent) ?? 0) + 1);
@@ -232,7 +243,14 @@ class Legend {
       count.className = "agent-count";
       count.textContent = String(counts.get(agent));
       name.append(count);
-      name.addEventListener("click", () => this.actions.reveal(agent));
+      name.addEventListener("click", (event) => {
+        if (event.detail < 2) this.actions.reveal(agent);
+      });
+      // Changes nobody reported have no agent to rename.
+      if (agent.id) {
+        name.title = "Show the next change. Double-click to rename.";
+        name.addEventListener("dblclick", () => this.edit(row, name, agent));
+      }
       const clear = this.doc.createElement("button");
       clear.className = "agent-clear";
       clear.title = `Clear ${agent.name}'s highlights`;
@@ -249,5 +267,30 @@ class Legend {
       rows.push(all);
     }
     this.element.replaceChildren(...rows);
+  }
+
+  /** Swap the name for a field to rename the agent: Return keeps it, Escape doesn't. */
+  private edit(row: HTMLElement, name: HTMLElement, agent: Agent): void {
+    const field = this.doc.createElement("input");
+    field.className = "agent-rename";
+    field.value = agent.name;
+    field.setAttribute("aria-label", "Agent name");
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const value = field.value.trim();
+      if (keep && value && value !== agent.name) this.actions.rename(agent, value);
+      else field.replaceWith(name);
+    };
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") finish(true);
+      else if (event.key === "Escape") finish(false);
+      event.stopPropagation();
+    });
+    field.addEventListener("blur", () => finish(true));
+    name.replaceWith(field);
+    field.focus();
+    field.select();
   }
 }

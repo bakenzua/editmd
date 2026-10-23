@@ -237,6 +237,10 @@ final class Document: NSDocument {
         }.value
     }
 
+    func agentRenamed(id: String, name: String) {
+        editor?.bridge.renameAgent(id: id, name: name)
+    }
+
     // MARK: Editor crashes
 
     /// The editor page's process died and the page started over, empty. It

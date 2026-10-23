@@ -171,3 +171,44 @@ public struct AgentEditClaims: Sendable {
         }
     }
 }
+
+/// A running process that may be a coding agent.
+public struct AgentProcess: Equatable, Sendable {
+    public var pid: Int32
+    /// When it started, so a reused pid is a different agent.
+    public var started: UInt64
+    /// The executable's name, as `ps -o comm=` shows it.
+    public var command: String
+    /// Its working directory.
+    public var directory: String
+
+    public init(pid: Int32, started: UInt64, command: String, directory: String) {
+        self.pid = pid
+        self.started = started
+        self.command = command
+        self.directory = directory
+    }
+
+    /// The display names of the agents editmd recognizes, by executable name.
+    public static let known: [String: String] = [
+        "claude": "Claude", "codex": "Codex", "gemini": "Gemini", "aider": "Aider",
+        "opencode": "OpenCode", "amp": "Amp", "goose": "Goose", "cursor-agent": "Cursor",
+    ]
+
+    /// The agent behind a change to the file at `path` when no agent reported
+    /// it: the one working in the deepest folder that holds the file. Nobody,
+    /// if no agent works above the file, or two work in that same folder.
+    public static func author(ofChangeTo path: String, among processes: [AgentProcess]) -> AgentAuthor? {
+        let candidates = processes.filter { process in
+            known[process.command] != nil && (path.hasPrefix(process.directory.hasSuffix("/") ? process.directory : process.directory + "/"))
+        }
+        guard let deepest = candidates.map(\.directory.count).max() else { return nil }
+        let closest = candidates.filter { $0.directory.count == deepest }
+        guard closest.count == 1, let process = closest.first else { return nil }
+        let folder = URL(filePath: process.directory).lastPathComponent
+        return AgentAuthor(
+            id: "process:\(process.pid):\(process.started)",
+            name: "\(known[process.command]!) · \(folder.isEmpty ? "/" : folder)"
+        )
+    }
+}

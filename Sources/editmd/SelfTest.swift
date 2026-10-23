@@ -67,6 +67,7 @@ struct SelfTest {
         document.close()
 
         try await coEditing(in: url.deletingLastPathComponent())
+        try await agentProcesses(in: url.deletingLastPathComponent())
         try await fileFormats(in: url.deletingLastPathComponent())
         try await crashRecovery(in: url.deletingLastPathComponent())
         try await links(in: url.deletingLastPathComponent())
@@ -175,6 +176,50 @@ struct SelfTest {
         try await until("close answered") { answer.shouldClose != nil }
         check(answer.shouldClose == true && (try onDisk()).hasPrefix("# Closing Retried"), "closing saves unsaved edits")
         document.close()
+    }
+
+    /// Changes nobody reported go to the agent working in the file's folder,
+    /// under a name the user can change.
+    private mutating func agentProcesses(in folder: URL) async throws {
+        let scratch = folder.appending(path: "selftest-agent")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "notes.md")
+        try "One.\n\nTwo.\n".write(to: file, atomically: true, encoding: .utf8)
+
+        // A stand-in agent: any process named claude working in the folder.
+        // This binary, copied (copies of system ones are killed on launch),
+        // waiting for a hook payload on a pipe that stays open.
+        let agent = Process()
+        try FileManager.default.copyItem(at: Bundle.main.executableURL!, to: scratch.appending(path: "claude"))
+        agent.executableURL = scratch.appending(path: "claude")
+        agent.arguments = ["--report-edit"]
+        agent.currentDirectoryURL = scratch
+        let input = Pipe()
+        agent.standardInput = input
+        try agent.run()
+        defer { try? input.fileHandleForWriting.close() }
+
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        defer { document.close() }
+        let page = (document.windowControllers.first as! EditorWindowController).bridge.webView
+        let legend = { try await page.callAsyncJavaScript("return [...document.querySelectorAll('.agent-legend:not([hidden]) .agent-name')].map(e => e.firstChild.textContent).join('|')", contentWorld: .page) as? String ?? "" }
+        try await until("editor rendered") { try await js(page, "return document.querySelector('.ProseMirror')?.textContent") as? String == "One.Two." }
+
+        try "One, by the agent.\n\nTwo.\n".write(to: file, atomically: true, encoding: .utf8)
+        try await until("unreported write shown") { try await legend() != "" }
+        let guessed = try await legend()
+        check(guessed == "Claude · selftest-agent", "an unreported change goes to the agent working in its folder (\(guessed))")
+
+        guard let id = AgentEdits.shared.author(ofChangeTo: file)?.id else { return check(false, "the agent is found again") }
+        AgentEdits.shared.rename(id: id, to: "Note taker")
+        try await until("rename shown") { try await legend() == "Note taker" }
+        try "One, by the agent.\n\nTwo, renamed.\n".write(to: file, atomically: true, encoding: .utf8)
+        let count = { try await page.callAsyncJavaScript("return document.querySelectorAll('.agent-change').length", contentWorld: .page) as? Int ?? 0 }
+        try await until("second write shown") { try await count() == 2 }
+        let named = try await legend()
+        check(named == "Note taker", "a renamed agent keeps its name in open windows and later changes (\(named))")
     }
 
     /// Files in other encodings and line endings, and files that aren't text.

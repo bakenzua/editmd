@@ -75,6 +75,8 @@ export type Host = {
   changed(dirty: boolean): void;
   /** Called when the user asks to open a link (Cmd-click). */
   openLink(href: string): void;
+  /** Called when the user renames an agent, so other windows can follow. */
+  renameAgent?(id: string, name: string): void;
 };
 
 const stringifyOptions = {
@@ -163,6 +165,10 @@ export class MarkdownEditor {
     this.agents = new Agents(doc, {
       reveal: (agent) => this.withView((view) => this.highlights?.reveal(view, agent)),
       clear: (agent) => this.withView((view) => this.highlights?.clear(view, agent)),
+      rename: (agent, name) => {
+        this.renameAgent(agent.id, name);
+        host.renameAgent?.(agent.id, name);
+      },
     });
 
     root.append(this.frontmatter.element, this.richEl, this.sourceEl, this.agents.legend.element);
@@ -255,6 +261,12 @@ export class MarkdownEditor {
       if (!this.sourceMode) await this.mountRich(this.serialize());
     }
     this.report();
+  }
+
+  /** Show the agent with this id under `name`, here and in its later changes. */
+  renameAgent(id: string, name: string): void {
+    if (!this.agents.rename(id, name)) return;
+    if (this.highlights) this.withView((view) => this.highlights!.refresh(view));
   }
 
   /** Serialize the current content, even if it is unchanged. */

@@ -11,7 +11,8 @@ const codex = { id: "s2", name: "Codex · notes" };
 async function make(text: string) {
   const root = document.createElement("div");
   document.body.append(root);
-  const ed = new MarkdownEditor(root, { changed() {}, openLink() {} });
+  const renamed: [string, string][] = [];
+  const ed = new MarkdownEditor(root, { changed() {}, openLink() {}, renameAgent: (id, name) => renamed.push([id, name]) });
   await ed.load(text);
   const view = () => (ed as any).editor.action((ctx: any) => ctx.get(editorViewCtx));
   const parse = (md: string): ProseNode => (ed as any).parse(md);
@@ -32,7 +33,18 @@ async function make(text: string) {
     if (name === null) (root.querySelector(".agent-clear-all") as HTMLElement).click();
     else (row!.querySelector(".agent-clear") as HTMLElement).click();
   };
-  return { ed, root, view, parse, type, marked, blocks, deleted, legend, clear };
+  /** Double-click an agent's name in the legend, type `name`, then press `key`. */
+  const rename = (from: string, name: string, key = "Enter") => {
+    const button = [...root.querySelectorAll(".agent-name")].find((b) => b.textContent!.startsWith(from)) as HTMLElement;
+    button.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    const field = root.querySelector(".agent-rename") as HTMLInputElement | null;
+    if (!field) return false;
+    field.value = name;
+    field.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    return true;
+  };
+  const titles = () => [...root.querySelectorAll(".agent-change")].map((el) => (el as HTMLElement).title.split(",")[0]);
+  return { ed, root, view, parse, type, marked, blocks, deleted, legend, clear, rename, renamed, titles };
 }
 
 const colorOf = (el: Element) => [...el.classList].find((c) => /^agent-(\d|unknown)/.test(c));
@@ -169,5 +181,29 @@ describe("highlights", () => {
     await t.ed.merge("One, two.\n", claude);
     expect(await t.ed.getMarkdown()).toBe("One, two.\n");
     expect(t.ed.serialize()).toBe("One, two.\n");
+  });
+
+  test("rename an agent from the legend", async () => {
+    const t = await make("One.\n\nTwo.\n");
+    await t.ed.merge("One!\n\nTwo.\n", claude);
+    await t.ed.merge("One!\n\nTwo?\n", null);
+    expect(t.rename("Claude", "Docs agent")).toBe(true);
+    expect(t.legend()).toEqual(["Docs agent1", "Outside edit1"]);
+    expect(t.titles()).toEqual(["Docs agent", "Outside edit"]);
+    expect(t.renamed).toEqual([["s1", "Docs agent"]]);
+
+    expect(t.rename("Docs agent", "Never mind", "Escape")).toBe(true);
+    expect(t.legend()).toEqual(["Docs agent1", "Outside edit1"]);
+    expect(t.rename("Outside edit", "Someone")).toBe(false);
+  });
+
+  test("take a name given in another window", async () => {
+    const t = await make("One.\n");
+    await t.ed.merge("One!\n", claude);
+    t.ed.renameAgent("s1", "Planner");
+    t.ed.renameAgent("unknown", "Nobody");
+    expect(t.legend()).toEqual(["Planner1"]);
+    expect(t.titles()).toEqual(["Planner"]);
+    expect(t.renamed).toEqual([]);
   });
 });
