@@ -6,6 +6,8 @@
 #   scripts/release.sh                 publish
 #   DRY_RUN=1 scripts/release.sh       build and write the cask, publish nothing
 #   NOTES=notes.md scripts/release.sh  release notes from a file
+#   DEMOS="a b" scripts/release.sh     record scripts/demo/scenarios/{a,b}.ts
+#                                      from the release build and attach them
 #
 # The app is signed ad hoc, not with a Developer ID, so the cask removes the
 # quarantine flag after installing; otherwise Gatekeeper refuses to open it.
@@ -40,6 +42,16 @@ echo "==> Smoke-testing the release build"
 sample="$(mktemp -d)/sample.md"
 cp web/test/sample.md "$sample"
 "$out/editmd.app/Contents/MacOS/editmd" --roundtrip "$sample" | cmp - "$sample"
+
+demos=()
+if [[ -n "${DEMOS:-}" ]]; then
+  # Recorded before anything is published, so a broken demo stops the release.
+  read -ra names <<< "$DEMOS"
+  APP="$out/editmd.app" scripts/demo/record.sh "${names[@]}"
+  for name in "${names[@]}"; do demos+=("build/demo/$name.mp4" "build/demo/$name.gif"); done
+else
+  echo "==> No DEMOS given: releasing without demo videos"
+fi
 
 ditto -c -k --keepParent "$out/editmd.app" "$zip"
 sha="$(shasum -a 256 "$zip" | cut -d' ' -f1)"
@@ -84,7 +96,7 @@ end
 EOF
 
 if ! publish; then
-  echo "==> Dry run: built $zip and $cask, published nothing"
+  echo "==> Dry run: built $zip and $cask${demos[*]:+, recorded ${demos[*]}}, published nothing"
   exit 0
 fi
 
@@ -95,7 +107,7 @@ git push origin main "$tag"
 echo "==> Creating the GitHub release"
 notes=(--generate-notes)
 [[ -n "${NOTES:-}" ]] && notes=(--notes-file "$NOTES")
-gh release create "$tag" "$zip" --repo "$repo" --title "editmd $version" --verify-tag "${notes[@]}"
+gh release create "$tag" "$zip" ${demos[@]+"${demos[@]}"} --repo "$repo" --title "editmd $version" --verify-tag "${notes[@]}"
 
 echo "==> Updating the cask in $tap"
 checkout="$(mktemp -d)/tap"

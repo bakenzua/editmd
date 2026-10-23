@@ -24,7 +24,7 @@ To build it from source instead, you need Xcode (or the Swift toolchain) and [bu
 make install     # builds build/editmd.app, copies it to ~/Applications, registers it
 ```
 
-`make build` only builds the app, `make run` opens it, and `make check` runs the tests. Set `DEST=/Applications` to install somewhere else. `scripts/release.sh` publishes the version in `Resources/Info.plist`: it runs the checks, builds a universal app, attaches it to a GitHub release and updates the cask (`DRY_RUN=1` builds without publishing).
+`make build` only builds the app, `make run` opens it, and `make check` runs the tests. Set `DEST=/Applications` to install somewhere else. `scripts/release.sh` publishes the version in `Resources/Info.plist`: it runs the checks, builds a universal app, attaches it to a GitHub release and updates the cask (`DRY_RUN=1` builds without publishing). With `DEMOS="name …"` it also records those demo videos and attaches them.
 
 ## Using it
 
@@ -88,7 +88,7 @@ The deciding is kept apart from the doing. The merge logic is pure functions ove
 - `Sources/editmd/` is the Swift app. `Document.swift` reads, writes and watches files, carrying out the decisions of `Persistence`. On save it merges anything newer on disk and asks the page for markdown. `EditorBridge.swift` wraps the page's `window.editmd` API, `AssetSchemeHandler.swift` serves the page and local images over an `editmd:` URL scheme, and `RemoteContentBlocker.swift` installs the rules that keep the page off the network. `AgentEdits.swift` posts agents' edit reports from `--report-edit`, collects them in the running app, lists running agents, and keeps the names the user gives them.
 - `Sources/EditmdCore/` is the app's pure core: `Persistence.swift` (the autosave and file-watching state machine), `TextFile.swift` (encodings and line endings; the page only ever sees LF), `LinkPolicy.swift` (what opening a link does), `RemoteContent.swift` (what the page may load), `ImageLink.swift` (how a dropped image is linked) and `AgentEdits.swift` (reading agents' hook reports, and deciding whose change is whose from those or from the agents running). `Tests/EditmdCoreTests/` checks it against a simulated editor, file and clock.
 - `web/src/editor.ts` is the editor: loading, merging, serializing, dirty tracking, source mode and formatting commands. `web/src/sync.ts` and `web/src/diff.ts` are the merge core, `web/src/diagrams.ts` renders mermaid blocks, `web/src/anchors.ts` gives headings GitHub's anchors, and `web/src/remote.ts` holds remote images back until they are allowed. `web/src/changes.ts` finds what a merge changed, and `web/src/highlights.ts` anchors those changes in the Yjs document and draws them. `web/src/markdown/` adjusts how Milkdown reads and writes markdown where its defaults would change the file, such as ragged tables, list items that start with a heading, and links, images and references. `web/test/` holds their unit and property tests, which run under bun with happy-dom and fast-check.
-- `scripts/` builds, installs and checks the app. The app icon is drawn by `scripts/make-icon.swift` at build time.
+- `scripts/` builds, installs and checks the app. The app icon is drawn by `scripts/make-icon.swift` at build time. `scripts/demo/` records short demo videos of the editor page in headless Chrome: `scripts/demo/record.sh NAME` plays `scripts/demo/scenarios/NAME.ts` and writes `build/demo/NAME.mp4` and `NAME.gif`.
 
 The binary has a few headless modes, used by `make check`, that drive the real page in WebKit without showing a window:
 

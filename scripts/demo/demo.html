@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="main.css">
+<style>
+  /* The caption pill and the pointer drawn over the editor for demo videos. */
+  #demo-caption {
+    position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 50;
+    padding: 7px 14px; border-radius: 999px; background: #1f2328; color: #fff;
+    font: 500 13.5px/1.3 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap;
+    box-shadow: 0 4px 14px rgb(0 0 0 / 0.18);
+  }
+  @media (prefers-color-scheme: dark) { #demo-caption { background: #e6edf3; color: #1f2328; } }
+  #demo-caption:empty { display: none; }
+  #demo-pointer { position: fixed; z-index: 60; width: 18px; height: 26px; pointer-events: none; left: -50px; top: -50px; }
+  #editor { padding-top: 4.2rem; }
+</style>
+</head>
+<body>
+<main id="editor"></main>
+<div id="demo-caption"></div>
+<svg id="demo-pointer" viewBox="0 0 18 26"><path d="M1 1 L1 20 L6 15.5 L9.5 24 L13 22.5 L9.5 14.5 L16 14.5 Z" fill="#111" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>
+<script type="module" src="main.js"></script>
+<script type="module">
+// Helpers scripts/demo/drive.ts calls through the DevTools protocol. A target
+// is a CSS selector, optionally narrowed to the element whose text starts
+// with `text`.
+const find = ({ selector, text }) => {
+  const all = [...document.querySelectorAll(selector)];
+  const found = text == null ? all[0] : all.find((el) => el.textContent.trim().startsWith(text));
+  if (!found) throw new Error(`no ${selector}${text == null ? "" : ` starting "${text}"`}`);
+  return found;
+};
+window.demo = {
+  caption(text) { document.getElementById("demo-caption").textContent = text; },
+  pointer(x, y) { Object.assign(document.getElementById("demo-pointer").style, { left: `${x - 2}px`, top: `${y - 2}px` }); },
+  center(target) {
+    const r = find(target).getBoundingClientRect();
+    return [r.left + Math.min(r.width / 2, 40), r.top + r.height / 2];
+  },
+  click(target, count = 1) {
+    const el = find(target);
+    for (let detail = 1; detail <= count; detail++) {
+      el.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, detail }));
+      el.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, detail }));
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    }
+    if (count === 2) el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, detail: 2 }));
+  },
+  /** Put the caret in the document just after the first occurrence of `text`. */
+  caretAfter(text) {
+    const root = document.querySelector(".ProseMirror");
+    root.focus();
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node; (node = walker.nextNode()); ) {
+      const i = node.data.indexOf(text);
+      if (i >= 0) return void getSelection().setBaseAndExtent(node, i + text.length, node, i + text.length);
+    }
+    throw new Error(`no "${text}" in the document`);
+  },
+  /** Type into whatever has focus (the document or a field), replacing any selection. */
+  type(text) { document.execCommand("insertText", false, text); },
+  key(key) { document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); },
+};
+</script>
+</body>
+</html>
