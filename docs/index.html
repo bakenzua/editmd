@@ -99,29 +99,38 @@
   </section>
 
   <section id="agents" class="band" aria-labelledby="agents-title">
-    <div class="wrap split">
-      <div class="prose">
-        <h2 id="agents-title">Works alongside coding agents</h2>
-        <p>Other programs can edit the file while it is open, a coding agent for example. editmd notices and merges their changes into the window.</p>
-        <ul class="checks">
-          <li>With nothing unsaved, the window just shows the new version.</li>
-          <li>With unsaved edits, both sides' changes are kept. Edits to different paragraphs, list items or table rows combine, and your cursor stays where it was.</li>
-          <li>Cmd-Z undoes only your own edits, not the agent's.</li>
-          <li>Before writing, a save reads the file one last time and merges anything newer on disk.</li>
-        </ul>
-        <p class="note">Each window keeps the document in a <a href="https://github.com/kirahowe/editmd#how-it-works">Yjs CRDT</a> and replays outside changes as edits against it, block by block. If you and the other program change the same paragraph at the same time, the paragraph keeps both changes, which may need tidying.</p>
+    <div class="wrap">
+      <div class="split split-text">
+        <div class="prose">
+          <h2 id="agents-title">Works alongside coding agents</h2>
+          <p>Other programs can edit the file while it is open, a coding agent for example. editmd merges their changes into the window and shows you who changed what.</p>
+          <ul class="checks">
+            <li>Each agent's changes are highlighted in its own color: added text is tinted, new blocks get a bar in the margin, and a marker shows where text was deleted.</li>
+            <li>editmd names the agent working in the file's folder, such as "Claude · website". Double-click a name to rename it.</li>
+            <li>A legend lists each agent and its changes. Click a name to jump to its next change, clear its highlights, or minimize the legend.</li>
+          </ul>
+        </div>
+        <div class="prose">
+          <ul class="checks">
+            <li>With unsaved edits, both sides' changes are kept. Edits to different paragraphs, list items or table rows combine, and your cursor stays where it was.</li>
+            <li>Highlights stay with the agent's text while you type, and Cmd-Z undoes only your own edits.</li>
+            <li>Before writing, a save reads the file one last time and merges anything newer on disk.</li>
+          </ul>
+          <p class="note">Each window keeps the document in a <a href="https://github.com/kirahowe/editmd#how-it-works">Yjs CRDT</a> and replays outside changes as edits against it, block by block. To tell apart agents that share a folder, have their tool hooks run <code>editmd --report-edit</code>, as the <a href="https://github.com/kirahowe/editmd#using-it">README</a> shows.</p>
+        </div>
       </div>
-      <figure class="shot">
+      <figure class="shot shot-wide">
         <div class="window">
           <div class="titlebar" aria-hidden="true">
             <span class="lights"><i></i><i></i><i></i></span>
-            <span class="title">PLAN.md</span>
+            <span class="title">plan.md</span>
           </div>
-          <picture>
-            <source srcset="images/plan-dark.png" media="(prefers-color-scheme: dark)">
-            <img src="images/plan-light.png" width="1640" height="1530" loading="lazy" alt="editmd showing a release plan: a checklist of steps with two ticked, a numbered list of open questions, a small table of checks with owners and a make check code block.">
-          </picture>
+          <video class="demo" muted loop playsinline preload="metadata" poster="images/agent-highlights-poster.png" width="1800" height="1360" aria-label="Two coding agents edit a launch plan open in editmd. Claude's changes are highlighted in purple and Codex's in green, including a marker where Codex deleted a paragraph. The user types in the heading without disturbing the highlights, renames Claude to Docs writer in the legend, clears Codex's highlights and minimizes the legend.">
+            <source src="images/agent-highlights-dark.mp4" type="video/mp4" media="(prefers-color-scheme: dark)">
+            <source src="images/agent-highlights-light.mp4" type="video/mp4">
+          </video>
         </div>
+        <figcaption>The editor page with two agents working in it. Their edits arrive as changes to the file on disk.</figcaption>
       </figure>
     </div>
   </section>
@@ -200,6 +209,20 @@ document.querySelectorAll('[data-copy]').forEach(function (box) {
       try { if (document.execCommand('copy')) done(); } catch (e) {}
     }
   });
+});
+
+// The demo plays while it is on screen, unless the visitor prefers less motion.
+document.querySelectorAll('video.demo').forEach(function (video) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+    video.controls = true;
+    return;
+  }
+  new IntersectionObserver(function (entries) {
+    entries.forEach(function (entry) {
+      if (entry.isIntersecting) video.play().catch(function () { video.controls = true; });
+      else video.pause();
+    });
+  }, { threshold: 0.4 }).observe(video);
 });
 </script>
 </body>
