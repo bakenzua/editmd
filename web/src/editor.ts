@@ -64,6 +64,7 @@ import { FrontmatterBox } from "./frontmatter";
 import { insertImages, insertImagesInSource, type Image } from "./images";
 import { BlockSerializer } from "./serialize";
 import { changes } from "./changes";
+import { caret } from "./caret";
 import { AgentHighlights, Agents, type Author } from "./highlights";
 import { DISK_CLIENT, FRAGMENT, editTowards, mergeText, stateOf, syncFragment, type State } from "./sync";
 
@@ -469,6 +470,7 @@ export class MarkdownEditor {
       .use(trailing)
       .use(diagrams)
       .use(remoteImages)
+      .use(caret)
       .use(changeReporter)
       .create();
     this.editor = editor;

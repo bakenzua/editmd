@@ -107,7 +107,20 @@ body {
 .markdown-body {
   outline: none;
   word-wrap: break-word;
-  caret-color: var(--accent);
+  /* Drawn by caret.ts instead: see there. */
+  caret-color: transparent;
+}
+
+.caret {
+  position: absolute;
+  width: 2px;
+  background: var(--accent);
+  pointer-events: none;
+  animation: caret-blink 1s step-end 0.5s infinite;
+}
+
+@keyframes caret-blink {
+  50% { opacity: 0; }
 }
 
 .markdown-body > :first-child {
@@ -391,7 +404,7 @@ body.cmd-down .markdown-body a {
 
 @media print {
   #editor { max-width: none; padding: 0; }
-  .markdown-body { caret-color: transparent; }
+  .caret { display: none; }
   .markdown-body pre { white-space: pre-wrap; }
 }
 
