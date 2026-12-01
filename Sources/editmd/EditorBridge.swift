@@ -137,6 +137,12 @@ final class EditorBridge: NSObject {
         call("editmd.focus()")
     }
 
+    /// Restyle the page with the current theme. One still starting up may
+    /// have fetched the old theme already, so it reloads once it is ready.
+    func reloadTheme() {
+        whenReady { [self] in call("await editmd.reloadTheme()") }
+    }
+
     /// Let this window load remote images, and show the ones it blocked
     /// without reloading the document.
     func allowRemoteImages() {

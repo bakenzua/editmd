@@ -603,6 +603,27 @@ struct SelfTest {
         let markdown = try await blank.markdown()
         let absolute = image.standardizedFileURL.path(percentEncoded: false).replacingOccurrences(of: " ", with: "%20")
         check(markdown.contains("![my pic](\(absolute))"), "an untitled document links an absolute path, and shows the image")
+
+        // Choosing a theme restyles open windows without reloading them.
+        let root = { (property: String) in
+            try await blank.webView.callAsyncJavaScript("return getComputedStyle(document.documentElement).getPropertyValue(p).trim()", arguments: ["p": property], contentWorld: .page) as? String
+        }
+        let background = { try await root("--bg") }
+        let fontSize = { try await root("font-size") }
+        let window = (untitled.windowControllers.first as! EditorWindowController).window!
+        ThemeStore.shared.select(.paper, remember: false)
+        let paperBackground = Theme.paper.light!.background.hex
+        let paperDark = Theme.paper.dark!.background.hex
+        try await until("paper theme") { try await [paperBackground, paperDark].contains(background() ?? "") }
+        check(try await fontSize() == "17px", "choosing a theme restyles an open window")
+        check(try await blank.markdown().contains("![my pic]"), "and keeps its document")
+        let darkOnly = Theme(id: "dark-only", name: "Dark Only", light: nil, dark: .defaultDark)
+        ThemeStore.shared.select(darkOnly, remember: false)
+        try await until("dark-only theme") { try await background() == Palette.defaultDark.background.hex }
+        check(window.appearance?.name == .darkAqua, "a theme with only a dark palette makes the window dark")
+        ThemeStore.shared.select(.default, remember: false)
+        try await until("default theme") { try await fontSize() == "16px" }
+        check(window.appearance == nil, "and the default theme follows the system again")
         untitled.close()
     }
 

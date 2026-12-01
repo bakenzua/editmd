@@ -32,6 +32,17 @@ echo "==> Serialization is stable"
 "$bin" --normalize "$tmp/once.md" > "$tmp/twice.md"
 cmp "$tmp/once.md" "$tmp/twice.md"
 
+echo "==> Every built-in theme renders, light and dark"
+# The ids in Theme.builtIn. One at a time: concurrent runs race to compile
+# WebKit's content rules.
+for theme in default paper high-contrast quiet; do
+  for mode in "" --dark; do
+    "$bin" --snapshot "$tmp/sample.md" "$tmp/theme.png" --theme "$theme" $mode > /dev/null
+    [[ -s "$tmp/theme.png" ]]
+    rm "$tmp/theme.png"
+  done
+done
+
 echo "==> Document self-test"
 "$bin" --selftest "$tmp/sample.md"
 

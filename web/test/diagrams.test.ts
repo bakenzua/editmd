@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { editorViewCtx } from "@milkdown/kit/core";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { MarkdownEditor } from "../src/editor";
-import { rerenderAll, setRenderer, settled } from "../src/diagrams";
+import { rerenderAll, setRenderer, settled, themeVariables } from "../src/diagrams";
 
 const rendered: string[] = [];
 beforeAll(() =>
@@ -88,5 +88,20 @@ describe("re-rendering", () => {
     await settled();
     expect(count()).toBe(2);
     root.remove();
+  });
+});
+
+describe("diagram colors", () => {
+  test("come from the theme's variables, trimmed", () => {
+    const root = document.documentElement;
+    root.style.setProperty("--bg", " #fbf8f1");
+    root.style.setProperty("--text", "#2b2722");
+    root.style.setProperty("--surface", "#f2ece0");
+    const variables = themeVariables(true, getComputedStyle(root));
+    expect(variables.darkMode).toBe(true);
+    expect(variables.background).toBe("#fbf8f1");
+    expect(variables.primaryTextColor).toBe("#2b2722");
+    expect(variables.primaryColor).toBe("#f2ece0");
+    root.removeAttribute("style");
   });
 });

@@ -106,6 +106,10 @@ enum MainMenu {
         menu.addItem(withTitle: "Show Markdown Source", action: #selector(EditorWindowController.toggleSourceMode(_:)), keyEquivalent: "/")
         menu.addItem(withTitle: "Load Remote Images", action: #selector(EditorWindowController.loadRemoteImages(_:)), keyEquivalent: "")
         menu.addItem(.separator())
+        let themes = NSMenu(title: "Theme")
+        themes.delegate = ThemeMenu.shared
+        menu.addItem(withTitle: "Theme", action: nil, keyEquivalent: "").submenu = themes
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Actual Size", action: #selector(EditorWindowController.actualSize(_:)), keyEquivalent: "0")
         menu.addItem(withTitle: "Zoom In", action: #selector(EditorWindowController.zoomIn(_:)), keyEquivalent: "=")
         menu.addItem(withTitle: "Zoom Out", action: #selector(EditorWindowController.zoomOut(_:)), keyEquivalent: "-")

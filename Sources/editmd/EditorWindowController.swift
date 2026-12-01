@@ -19,7 +19,6 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
             defer: false
         )
         window.minSize = NSSize(width: 420, height: 300)
-        window.backgroundColor = .textBackgroundColor
         window.tabbingMode = .preferred
 
         let stack = NSStackView(views: [findBar, bridge.webView])
@@ -50,6 +49,21 @@ final class EditorWindowController: NSWindowController, NSMenuItemValidation {
         bridge.onCrash = { [weak self] in
             (self?.document as? Document)?.editorCrashed()
         }
+        applyTheme()
+        NotificationCenter.default.addObserver(self, selector: #selector(themeDidChange(_:)), name: ThemeStore.didChange, object: nil)
+    }
+
+    /// The window's own parts (title bar, find bar, the background behind
+    /// the page) in the theme's appearance and colors.
+    private func applyTheme() {
+        let theme = ThemeStore.shared.current
+        window?.appearance = theme.nsAppearance
+        window?.backgroundColor = theme.windowBackground
+    }
+
+    @objc private func themeDidChange(_ notification: Notification) {
+        applyTheme()
+        bridge.reloadTheme()
     }
 
     @available(*, unavailable)

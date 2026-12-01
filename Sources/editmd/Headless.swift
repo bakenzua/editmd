@@ -6,15 +6,16 @@ import WebKit
 ///
 ///     editmd --roundtrip FILE         print what Save would write if untouched
 ///     editmd --normalize FILE         print FILE re-serialized from the editor
-///     editmd --snapshot FILE OUT.png [--dark] [--width N]
-///                                     render FILE as the window would show it
+///     editmd --snapshot FILE OUT.png [--dark] [--width N] [--theme ID]
+///                                     render FILE as the window would show it,
+///                                     in the default theme or the one with ID
 ///     editmd --selftest FILE          edit and save FILE through the app (see SelfTest)
 @MainActor
 final class Headless: NSObject, NSApplicationDelegate {
     enum Task {
         case roundtrip(URL)
         case normalize(URL)
-        case snapshot(URL, out: URL, dark: Bool, width: CGFloat)
+        case snapshot(URL, out: URL, dark: Bool, width: CGFloat, theme: String?)
         case selftest(URL)
 
         init?(_ arguments: [String]) {
@@ -27,12 +28,15 @@ final class Headless: NSObject, NSApplicationDelegate {
                 self = .selftest(URL(filePath: arguments[1]))
             case "--snapshot" where arguments.count >= 3:
                 let rest = arguments.dropFirst(3)
-                let width = rest.firstIndex(of: "--width").flatMap { rest.index(after: $0) < rest.endIndex ? Double(rest[rest.index(after: $0)]) : nil }
+                func value(_ option: String) -> String? {
+                    rest.firstIndex(of: option).flatMap { rest.index(after: $0) < rest.endIndex ? rest[rest.index(after: $0)] : nil }
+                }
                 self = .snapshot(
                     URL(filePath: arguments[1]),
                     out: URL(filePath: arguments[2]),
                     dark: rest.contains("--dark"),
-                    width: CGFloat(width ?? 860)
+                    width: CGFloat(value("--width").flatMap(Double.init) ?? 860),
+                    theme: value("--theme")
                 )
             default:
                 return nil
@@ -41,7 +45,7 @@ final class Headless: NSObject, NSApplicationDelegate {
 
         var input: URL {
             switch self {
-            case .roundtrip(let url), .normalize(let url), .snapshot(let url, _, _, _), .selftest(let url): url
+            case .roundtrip(let url), .normalize(let url), .snapshot(let url, _, _, _, _), .selftest(let url): url
             }
         }
     }
@@ -50,8 +54,20 @@ final class Headless: NSObject, NSApplicationDelegate {
     private let bridge = EditorBridge()
     private var window: NSWindow?
 
+    /// A `--theme` that names no theme.
+    private var unknownTheme: String?
+
     init(_ task: Task) {
         self.task = task
+        super.init()
+        // Here rather than in `perform`, so the page's first load has it.
+        if case .snapshot(_, _, _, _, let id?) = task {
+            if let theme = ThemeStore.shared.theme(id: id) {
+                ThemeStore.shared.select(theme, remember: false)
+            } else {
+                unknownTheme = id
+            }
+        }
     }
 
     /// AppKit reads `-key value` pairs from argv as defaults and treats a
@@ -74,6 +90,10 @@ final class Headless: NSObject, NSApplicationDelegate {
     }
 
     private func perform() async throws {
+        if let unknownTheme {
+            let ids = ThemeStore.shared.themes().builtIn.map(\.id).joined(separator: ", ")
+            throw UsageError(description: "no theme \"\(unknownTheme)\" (built in: \(ids))")
+        }
         if case .selftest(let url) = task {
             var test = SelfTest(url: url)
             if try await !test.run() { exit(1) }
@@ -82,9 +102,10 @@ final class Headless: NSObject, NSApplicationDelegate {
         let file = try TextFile(data: Data(contentsOf: task.input))
         let directory = task.input.deletingLastPathComponent()
         let width: CGFloat
-        if case .snapshot(_, _, let dark, let w) = task {
+        if case .snapshot(_, _, let dark, let w, _) = task {
             width = w
-            bridge.webView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            // A theme with one palette keeps its own appearance, as windows do.
+            bridge.webView.appearance = ThemeStore.shared.current.nsAppearance ?? NSAppearance(named: dark ? .darkAqua : .aqua)
         } else {
             width = 860
         }
@@ -106,7 +127,7 @@ final class Headless: NSObject, NSApplicationDelegate {
             FileHandle.standardOutput.write(file.replacingText(try await bridge.markdown()).data)
         case .normalize:
             print(try await bridge.serialize(), terminator: "")
-        case .snapshot(_, let out, _, _):
+        case .snapshot(_, let out, _, _, _):
             try await snapshot(to: out, width: width)
         case .selftest:
             break  // handled above
@@ -133,4 +154,9 @@ final class Headless: NSObject, NSApplicationDelegate {
         try png.write(to: out)
         print(out.path)
     }
+}
+
+/// A command-line mistake, printed as is.
+private struct UsageError: Error, CustomStringConvertible {
+    let description: String
 }

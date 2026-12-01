@@ -75,6 +75,22 @@ function setBase(href: string | null) {
 let dropPoint: { x: number; y: number } | null = null;
 window.addEventListener("dragover", (event) => (dropPoint = { x: event.clientX, y: event.clientY }), true);
 
+/** Loads the theme stylesheet again, keeping the old one until the new one is in. */
+let themeVersion = 0;
+async function reloadTheme(): Promise<void> {
+  const current = document.getElementById("theme");
+  if (!(current instanceof HTMLLinkElement)) return;
+  const next = current.cloneNode() as HTMLLinkElement;
+  next.href = `editmd://app/theme.css?v=${++themeVersion}`;
+  await new Promise((resolve) => {
+    next.onload = next.onerror = resolve;
+    current.after(next);
+  });
+  current.remove();
+  rerenderAll();
+  await settled();
+}
+
 const api = {
   /** Load a document. `base` is the URL relative images and links resolve against. */
   async load(text: string, base: string | null) {
@@ -106,6 +122,8 @@ const api = {
     setRemoteImagesAllowed(true);
     rerenderAll();
   },
+  /** The app's theme changed: restyle the page and redraw its diagrams. */
+  reloadTheme,
   /** Resolves once pending diagrams have rendered. */
   settled,
 };

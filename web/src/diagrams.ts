@@ -18,19 +18,47 @@ const isDark = () => darkQuery?.matches ?? false;
 
 // Mermaid is a few megabytes, so it loads on first use, not with the page.
 let mermaid: Promise<typeof import("mermaid").default> | null = null;
-let mermaidTheme: boolean | null = null;
+let mermaidConfig: string | null = null;
+
+/**
+ * Mermaid's "base" theme, colored from the page's variables so that diagrams
+ * match the app's theme. Mermaid derives its other shades from these, so
+ * they must be plain hex colors, as themes' are.
+ */
+export function themeVariables(dark: boolean, style = getComputedStyle(document.documentElement)) {
+  const v = (name: string) => style.getPropertyValue(name).trim();
+  return {
+    darkMode: dark,
+    background: v("--bg"),
+    fontFamily: v("--font-body"),
+    primaryColor: v("--surface"),
+    primaryTextColor: v("--text"),
+    primaryBorderColor: v("--faint"),
+    secondaryColor: v("--surface"),
+    tertiaryColor: v("--bg"),
+    lineColor: v("--muted"),
+    textColor: v("--text"),
+    noteBkgColor: v("--surface"),
+    noteTextColor: v("--text"),
+    noteBorderColor: v("--border"),
+    edgeLabelBackground: v("--bg"),
+  };
+}
 
 const mermaidRenderer: Renderer = async (id, source, dark) => {
   mermaid ??= import("mermaid").then((module) => module.default);
   const api = await mermaid;
-  if (mermaidTheme !== dark) {
+  const variables = themeVariables(dark);
+  const config = JSON.stringify(variables);
+  if (mermaidConfig !== config) {
     api.initialize({
       startOnLoad: false,
       securityLevel: "strict",
-      theme: dark ? "dark" : "default",
-      fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--font-body"),
+      theme: "base",
+      themeVariables: variables,
+      fontFamily: variables.fontFamily,
     });
-    mermaidTheme = dark;
+    mermaidConfig = config;
   }
   const { svg } = await api.render(id, source);
   return svg;
