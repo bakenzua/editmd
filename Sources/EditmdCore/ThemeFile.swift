@@ -33,17 +33,14 @@ extension Theme {
         } catch {
             throw FileError(path: "", message: "Not a theme file.")
         }
-        if file.light == nil && file.dark == nil {
+        guard let palettes = Palettes(
+            light: try file.light.map { try $0.palette(over: .defaultLight, at: "light") },
+            dark: try file.dark.map { try $0.palette(over: .defaultDark, at: "dark") }
+        ) else {
             throw FileError(path: "", message: "A theme needs a light palette, a dark one, or both.")
         }
         let name = file.name?.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.init(
-            id: id,
-            name: name?.isEmpty == false ? name! : id,
-            typography: try file.typography(),
-            light: try file.light.map { try $0.palette(over: .defaultLight, at: "light") },
-            dark: try file.dark.map { try $0.palette(over: .defaultDark, at: "dark") }
-        )
+        self.init(id: id, name: name?.isEmpty == false ? name! : id, typography: try file.typography(), palettes: palettes)
     }
 
     /// The theme as a JSON file, with every value written out.

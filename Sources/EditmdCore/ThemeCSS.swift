@@ -10,16 +10,13 @@ public enum ThemeCSS {
 
     public static func stylesheet(for theme: Theme) -> String {
         var css = "/* \(comment(theme.name)) */\n"
-        guard let base = theme.light ?? theme.dark else {
-            return css + rule(":root", typography(theme.typography))
-        }
         let scheme = switch theme.appearance {
         case .system: "light dark"
         case .light: "light"
         case .dark: "dark"
         }
-        css += rule(":root", [("color-scheme", scheme)] + typography(theme.typography) + variables(base))
-        if theme.appearance == .system, let dark = theme.dark {
+        css += rule(":root", [("color-scheme", scheme)] + typography(theme.typography) + variables(theme.palettes.primary))
+        if case .lightAndDark(_, let dark) = theme.palettes {
             css += "@media (prefers-color-scheme: dark) {\n" + rule(":root", variables(dark), indent: "  ") + "}\n"
         }
         css += "@media print {\n" + rule(":root", [("color-scheme", "light")] + variables(theme.printPalette), indent: "  ") + "}\n"

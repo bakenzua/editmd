@@ -617,7 +617,7 @@ struct SelfTest {
         try await until("paper theme") { try await [paperBackground, paperDark].contains(background() ?? "") }
         check(try await fontSize() == "17px", "choosing a theme restyles an open window")
         check(try await blank.markdown().contains("![my pic]"), "and keeps its document")
-        let darkOnly = Theme(id: "dark-only", name: "Dark Only", light: nil, dark: .defaultDark)
+        let darkOnly = Theme(id: "dark-only", name: "Dark Only", palettes: .darkOnly(.defaultDark))
         ThemeStore.shared.select(darkOnly, remember: false)
         try await until("dark-only theme") { try await background() == Palette.defaultDark.background.hex }
         check(window.appearance?.name == .darkAqua, "a theme with only a dark palette makes the window dark")

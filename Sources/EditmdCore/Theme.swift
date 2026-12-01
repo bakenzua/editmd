@@ -13,31 +13,71 @@ public struct Theme: Equatable, Sendable, Identifiable {
     public var id: String
     public var name: String
     public var typography: Typography
-    public var light: Palette?
-    public var dark: Palette?
+    public var palettes: Palettes
 
-    public init(id: String, name: String, typography: Typography = .default, light: Palette?, dark: Palette?) {
+    public init(id: String, name: String, typography: Typography = .default, palettes: Palettes) {
         self.id = id
         self.name = name
         self.typography = typography
-        self.light = light
-        self.dark = dark
+        self.palettes = palettes
     }
+
+    public init(id: String, name: String, typography: Typography = .default, light: Palette, dark: Palette) {
+        self.init(id: id, name: name, typography: typography, palettes: .lightAndDark(light: light, dark: dark))
+    }
+
+    public var light: Palette? { palettes.light }
+    public var dark: Palette? { palettes.dark }
 
     /// Which appearance the theme needs: either, when it has both palettes,
     /// or the only one it has.
     public enum Appearance: Sendable { case system, light, dark }
 
     public var appearance: Appearance {
-        switch (light, dark) {
-        case (.some, .some), (.none, .none): .system
-        case (.some, .none): .light
-        case (.none, .some): .dark
+        switch palettes {
+        case .lightAndDark: .system
+        case .lightOnly: .light
+        case .darkOnly: .dark
         }
     }
 
     /// The palette to print with: paper is light.
     public var printPalette: Palette { light ?? Palette.defaultLight }
+}
+
+/// A theme's palettes: one for each appearance, or one that the theme keeps
+/// windows in. Never none, so there is always something to draw with.
+public enum Palettes: Equatable, Sendable {
+    case lightAndDark(light: Palette, dark: Palette)
+    case lightOnly(Palette)
+    case darkOnly(Palette)
+
+    /// Nil when given neither.
+    public init?(light: Palette?, dark: Palette?) {
+        switch (light, dark) {
+        case let (light?, dark?): self = .lightAndDark(light: light, dark: dark)
+        case let (light?, nil): self = .lightOnly(light)
+        case let (nil, dark?): self = .darkOnly(dark)
+        case (nil, nil): return nil
+        }
+    }
+
+    public var light: Palette? {
+        switch self {
+        case .lightAndDark(let light, _), .lightOnly(let light): light
+        case .darkOnly: nil
+        }
+    }
+
+    public var dark: Palette? {
+        switch self {
+        case .lightAndDark(_, let dark), .darkOnly(let dark): dark
+        case .lightOnly: nil
+        }
+    }
+
+    /// The palette the page starts from: the light one if there is one.
+    public var primary: Palette { light ?? dark! }
 }
 
 public struct Typography: Equatable, Sendable {

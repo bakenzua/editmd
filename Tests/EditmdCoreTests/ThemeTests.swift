@@ -85,6 +85,8 @@ import Testing
 
     @Test func needsAPalette() {
         #expect(error(##"{"name": "x"}"##)?.path == "")
+        #expect(Palettes(light: nil, dark: nil) == nil)
+        #expect(Palettes(light: nil, dark: .defaultDark) == .darkOnly(.defaultDark))
     }
 
     @Test(arguments: [
@@ -119,7 +121,7 @@ import Testing
     }
 
     @Test func onePaletteLocksTheAppearance() {
-        let dark = Theme(id: "d", name: "D", light: nil, dark: .defaultDark)
+        let dark = Theme(id: "d", name: "D", palettes: .darkOnly(.defaultDark))
         let css = ThemeCSS.stylesheet(for: dark)
         #expect(css.contains("color-scheme: dark;"))
         #expect(!css.contains("prefers-color-scheme"))
@@ -136,7 +138,7 @@ import Testing
     }
 
     @Test func aNameCannotEndTheComment() {
-        let theme = Theme(id: "x", name: "a */ body { color: red } /*", light: .defaultLight, dark: nil)
+        let theme = Theme(id: "x", name: "a */ body { color: red } /*", palettes: .lightOnly(.defaultLight))
         let css = ThemeCSS.stylesheet(for: theme)
         #expect(css.components(separatedBy: "*/").count == 2)
     }

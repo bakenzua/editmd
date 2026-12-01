@@ -85,8 +85,8 @@ extension Theme {
     /// The page's background, for the window behind it: shows while the page
     /// loads and when it overscrolls.
     var windowBackground: NSColor {
-        let light = (self.light ?? dark!).background.nsColor
-        let dark = (self.dark ?? self.light!).background.nsColor
+        let light = (palettes.light ?? palettes.primary).background.nsColor
+        let dark = (palettes.dark ?? palettes.primary).background.nsColor
         return NSColor(name: nil) { appearance in
             appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
         }
