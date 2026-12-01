@@ -572,9 +572,9 @@ struct SelfTest {
             return true
             """)
         let value = { try await source.callAsyncJavaScript("return document.querySelector('textarea').value", contentWorld: .page) as? String ?? "" }
-        // AppKit groups undo by event, and the harness sends none: without a
-        // pause the typing and the drop would undo as one.
-        try await Task.sleep(for: .milliseconds(100))
+        // The typing is one undo step and the drop another, as they would be
+        // for a user, who makes them in separate events.
+        try await endEvent(for: source)
         codeEditor.bridge.drop([image])
         try await until("image in source") { try await value().hasPrefix("![my pic]") }
         check(try await value().hasPrefix("![my pic](images/my%20pic.png)# T"), "an image dropped in the source view goes where it was dropped")
@@ -648,6 +648,18 @@ struct SelfTest {
     @discardableResult
     private func js(_ page: WKWebView, _ body: String) async throws -> Any? {
         try await page.callAsyncJavaScript(body, contentWorld: .page)
+    }
+
+    /// Closes the undo group that `view`'s edits so far went into, as the end
+    /// of a user's event would. AppKit groups undo by event, and the harness
+    /// sends none, so without this a group can stay open, unpredictably, and
+    /// take in the next edit too. WebKit registers an edit before the script
+    /// that made it returns, so call this right after.
+    private func endEvent(for view: NSView) async throws {
+        guard let undo = view.undoManager, undo.groupingLevel > 0 else { return }
+        let event = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0)!
+        NSApp.postEvent(event, atStart: false)
+        try await until("undo group closed") { undo.groupingLevel == 0 }
     }
 
     private func until(_ what: String, _ condition: () async throws -> Bool) async throws {
