@@ -624,7 +624,78 @@ struct SelfTest {
         ThemeStore.shared.select(.default, remember: false)
         try await until("default theme") { try await fontSize() == "16px" }
         check(window.appearance == nil, "and the default theme follows the system again")
+        try await themeFiles(in: url.deletingLastPathComponent(), root: root, window: window)
         untitled.close()
+    }
+
+    /// Theme files in a scratch Themes folder: they show up, restyle open
+    /// windows when they change, and a broken one doesn't break the window.
+    private mutating func themeFiles(in folder: URL, root: (String) async throws -> String?, window: NSWindow) async throws {
+        func background() async throws -> String? { try await root("--bg") }
+        let store = ThemeStore.shared
+        let themes = folder.appending(path: "selftest-themes", directoryHint: .isDirectory)
+        try? FileManager.default.removeItem(at: themes)
+        let realFolder = store.folder
+        store.folder = themes
+        store.watch()
+        defer {
+            store.folder = realFolder
+            try? FileManager.default.removeItem(at: themes)
+        }
+        let dusk = themes.appending(path: "dusk.json")
+        // Dark only, so the background doesn't depend on the system's appearance.
+        func write(_ json: String, to file: URL = dusk) throws {
+            // In place, not through a temporary file, as some editors save.
+            try Data(json.utf8).write(to: file)
+        }
+
+        try write(##"{ "name": "Dusk", "dark": { "background": "#101820" } }"##)
+        try await until("theme file read") { store.theme(id: "dusk") != nil }
+        check(store.theme(id: "dusk")?.name == "Dusk", "a theme file added to the folder shows up")
+        store.select(store.theme(id: "dusk")!, remember: false)
+        try await until("dusk theme") { try await background() == "#101820" }
+        check(window.appearance?.name == .darkAqua, "choosing it restyles the window")
+
+        try write(##"{ "name": "Dusk", "dark": { "background": "#202830" } }"##)
+        try await until("dusk edited") { try await background() == "#202830" }
+        check(try await background() == "#202830", "editing the theme file in use restyles the window")
+
+        try write(##"{ "name": "Dusk", "dark": { "background": "blue" } }"##)
+        try await until("broken file read") { store.library.file(id: "dusk")?.problem != nil }
+        check(store.library.file(id: "dusk")?.problem?.path == "dark.background", "a broken theme file is reported with what is wrong")
+        check(try await background() == "#202830", "and the window keeps the theme as it was")
+
+        try write(##"{ "name": "Dusk", "dark": { "background": "#303840" } }"##)
+        try await until("dusk fixed") { try await background() == "#303840" }
+        check(try await background() == "#303840", "fixing the file applies it again")
+
+        try FileManager.default.removeItem(at: dusk)
+        try await until("dusk deleted") { store.current == .default }
+        check(window.appearance == nil, "deleting the theme file in use goes back to Default")
+
+        try write("{}", to: themes.appending(path: "Paper.json"))
+        try await until("clash read") { store.library.file(id: "Paper") != nil }
+        check(store.library.file(id: "Paper")?.problem?.message.contains("built-in") == true, "a theme file can't replace a built-in theme")
+        check(store.theme(id: "paper") == .paper, "and the built-in theme is still there")
+
+        let elsewhere = folder.appending(path: "selftest-Mist.json")
+        try write(##"{ "name": "Mist", "light": {} }"##, to: elsewhere)
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        try store.importTheme(from: elsewhere, onConflict: .keepBoth)
+        check(FileManager.default.fileExists(atPath: themes.appending(path: "selftest-Mist.json").path) && store.current.name == "Mist", "importing a theme copies it into the folder and uses it")
+        try store.importTheme(from: elsewhere, onConflict: .keepBoth)
+        check(store.selectedID == "selftest-Mist 2", "importing it again can keep both")
+        try store.importTheme(from: elsewhere, onConflict: .replace)
+        check(store.selectedID == "selftest-Mist" && store.library.files.count == 3, "or replace the one there")
+        try write(##"{ "light": { "text": "red" } }"##, to: elsewhere)
+        var refused: Theme.FileError?
+        do { try store.importTheme(from: elsewhere, onConflict: .keepBoth) } catch let error as Theme.FileError { refused = error }
+        check(refused?.path == "light.text" && store.library.files.count == 3, "a file that isn't a theme is refused, and nothing is copied")
+
+        // Back to Default, and let the page restyle before the window
+        // closes, or WebKit logs the reload it cut short.
+        store.select(.default, remember: false)
+        try await until("default theme again") { try await root("color-scheme") == "light dark" }
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

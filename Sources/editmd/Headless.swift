@@ -91,7 +91,7 @@ final class Headless: NSObject, NSApplicationDelegate {
 
     private func perform() async throws {
         if let unknownTheme {
-            let ids = ThemeStore.shared.themes().builtIn.map(\.id).joined(separator: ", ")
+            let ids = Theme.builtIn.map(\.id).joined(separator: ", ")
             throw UsageError(description: "no theme \"\(unknownTheme)\" (built in: \(ids))")
         }
         if case .selftest(let url) = task {
