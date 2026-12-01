@@ -539,6 +539,14 @@ struct SelfTest {
         try await until("note opened") { NSDocumentController.shared.documents.contains { $0.fileURL?.lastPathComponent == "note.md" } }
         let opened = NSDocumentController.shared.documents.first { $0.fileURL?.lastPathComponent == "note.md" }
         check(opened is Document, "a dropped markdown file opens in editmd")
+        // Closed once it has loaded: closing a page mid-load fails the load
+        // call, which logs a misleading "unsupported type" error.
+        if let noteEditor = opened?.windowControllers.first as? EditorWindowController {
+            try await until("note loaded") {
+                try await js(noteEditor.bridge.webView, "return document.querySelector('.ProseMirror h1')?.textContent") as? String == "Note"
+            }
+            try await js(noteEditor.bridge.webView, "return true")
+        }
         opened?.close()
         document.close()
 
