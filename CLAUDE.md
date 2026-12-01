@@ -34,7 +34,7 @@ The app binary doubles as the integration harness: it drives the real page in an
 bin=build/editmd.app/Contents/MacOS/editmd
 $bin --roundtrip FILE        # what Save writes for an untouched FILE (must equal FILE byte for byte)
 $bin --normalize FILE        # FILE re-serialized by the editor (must be stable when run twice)
-$bin --snapshot FILE OUT.png [--dark] [--width N]
+$bin --snapshot FILE OUT.png [--dark] [--width N] [--theme ID]
 $bin --selftest FILE         # opens, edits, saves, reverts FILE (OVERWRITES it): work on a copy
 ```
 
@@ -46,15 +46,15 @@ Releases come from `main` via `scripts/release.sh` (`DRY_RUN=1` publishes nothin
 
 Three layers, with deciding kept apart from doing:
 
-- **`Sources/EditmdCore/`**: pure Swift, no AppKit or WebKit, fully unit-tested. The autosave and file-watching state machine (`Persistence`), encodings and line endings (`TextFile`; the page only ever sees LF), link and remote-content policy, image links, and agent edit attribution. New logic that can be pure belongs here, with tests.
-- **`Sources/editmd/`**: the app, carrying out the core's decisions. `Document` (NSDocument) reads, writes and watches files; `EditorWindowController` owns a window, its find bar and menu actions; `EditorBridge` is the typed Swift wrapper around the page's `window.editmd` API (calls are queued until the page posts `ready`; a crashed web process is reloaded and the document re-sent). `AssetSchemeHandler` serves everything over the `editmd:` scheme: `editmd://app/…` is the bundled page, `editmd://file/<abs path>` is local files so relative images resolve. `AgentEdits` receives `--report-edit` reports as distributed notifications. `Headless` and `SelfTest` are the command-line modes above.
+- **`Sources/EditmdCore/`**: pure Swift, no AppKit or WebKit, fully unit-tested. The autosave and file-watching state machine (`Persistence`), encodings and line endings (`TextFile`; the page only ever sees LF), link and remote-content policy, image links, agent edit attribution, and themes (`Theme`, `ThemeFile` for the JSON format, `ThemeCSS` for the stylesheet). New logic that can be pure belongs here, with tests.
+- **`Sources/editmd/`**: the app, carrying out the core's decisions. `Document` (NSDocument) reads, writes and watches files; `EditorWindowController` owns a window, its find bar and menu actions; `EditorBridge` is the typed Swift wrapper around the page's `window.editmd` API (calls are queued until the page posts `ready`; a crashed web process is reloaded and the document re-sent). `AssetSchemeHandler` serves everything over the `editmd:` scheme: `editmd://app/…` is the bundled page (plus `theme.css`, generated from the current theme by `ThemeStore`), `editmd://file/<abs path>` is local files so relative images resolve. `AgentEdits` receives `--report-edit` reports as distributed notifications. `Headless` and `SelfTest` are the command-line modes above.
 - **`web/src/`**: the editor page, bundled by `web/build.ts` into `build/web` and copied into the app. `editor.ts` is the editor; `main.ts` wires it to the app (`window.webkit.messageHandlers.editmd` out, `window.editmd` in). The document lives in a Yjs CRDT bound to ProseMirror: `sync.ts` and `diff.ts` merge outside changes to the file with unsaved edits (pure functions over encoded Yjs states), `changes.ts` and `highlights.ts` find and draw agents' changes. `web/src/markdown/` overrides Milkdown's parse/serialize wherever its defaults would alter the file.
 
 Invariants the checks enforce:
 
 - Saving an unedited file writes the original bytes; serialization is idempotent; an edited file keeps its encoding and line endings.
 - The page never touches the network. A WebKit content rule list blocks every scheme except `editmd`, `data` and `blob` until the user chooses Load Remote Images for that window. Mermaid and everything else is bundled (Mermaid loads lazily as chunks).
-- Colors and fonts are CSS variables on `:root` in `web/src/style.css`, with a dark set under `prefers-color-scheme`.
+- Styling is CSS variables on `:root` in `web/src/style.css`; text sizes are `rem` from `--font-size`. A theme only overrides those variables via `theme.css`, which loads after `main.css`. `Theme.default` must equal `style.css`'s values (a core test compares them), so change both together. Theme values are built only from validated types (hex `ThemeColor`, `FontName` without CSS punctuation) so theme files cannot inject CSS. Built-in theme ids are also listed in `scripts/check.sh`.
 
 ## Conventions
 
