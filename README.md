@@ -73,6 +73,8 @@ Cmd-click opens a link. Web and mail links open in your browser or mail app. Lin
 
 Click a task's checkbox to tick it. Front matter (a leading `---` YAML or `+++` TOML block) appears as a plain text box above the document and is saved verbatim. While it has the cursor, Cmd-Z undoes your edits there.
 
+View > Show Markdown Source (Cmd-/) replaces the rendered document with its markdown, unsaved edits included, and Cmd-/ again renders what you typed there. Edits are saved from either view. Undo history starts over at each switch: Cmd-Z in either view undoes only what you did since switching to it.
+
 Images with relative paths load from the document's folder. Drop an image file on the document to add it where you drop it (beside a code block rather than inside it), linked by a path relative to the document's folder (or an absolute path if the document has not been saved yet). Dropping a text file opens it, and any other file is shown in Finder. Images from the web don't load until you ask, as in Mail, so an image in a document can't tell anyone you opened it. Each one shows as a small placeholder with its alt text until you choose View > Load Remote Images, which loads them for that window without reloading the document. A diagram that uses a web image shows an error until then.
 
 Raw HTML stays in the file, shown as source text, and so do link reference definitions (`[label]: url`) and links with no text.

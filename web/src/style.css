@@ -61,6 +61,14 @@ body {
   background: var(--selection);
 }
 
+/* The page shows and hides its parts (the source view, the legend, diagram
+   previews) with the hidden attribute. The browser's own rule for it loses to
+   any display set here, which left the source view showing under the
+   rendered one, so hidden has the last word. */
+[hidden] {
+  display: none !important;
+}
+
 #editor {
   max-width: var(--measure);
   margin: 0 auto;

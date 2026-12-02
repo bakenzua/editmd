@@ -147,7 +147,7 @@ export class MarkdownEditor {
 
   private readonly frontmatter: FrontmatterBox;
   private readonly richEl: HTMLElement;
-  private readonly sourceEl: HTMLTextAreaElement;
+  private sourceEl: HTMLTextAreaElement;
 
   constructor(private readonly root: HTMLElement, private readonly host: Host) {
     const doc = root.ownerDocument;
@@ -156,11 +156,7 @@ export class MarkdownEditor {
     this.richEl = doc.createElement("div");
     this.richEl.className = "rich";
 
-    this.sourceEl = doc.createElement("textarea");
-    this.sourceEl.className = "source";
-    this.sourceEl.spellcheck = false;
-    this.sourceEl.hidden = true;
-    this.sourceEl.addEventListener("input", () => this.report());
+    this.sourceEl = this.newSourceView();
 
     this.agents = new Agents(doc, {
       reveal: (agent) => this.withView((view) => this.highlights?.reveal(view, agent)),
@@ -188,7 +184,7 @@ export class MarkdownEditor {
     this.baseline = { text, frontmatter: "", doc: null, state: null };
     this.pendingSave = null;
     if (this.sourceMode) {
-      this.sourceEl.value = text;
+      this.showSource(text);
     } else {
       await this.mountRich(text);
     }
@@ -314,8 +310,7 @@ export class MarkdownEditor {
       this.baseline = { ...this.baseline, doc: null, state: null };
       this.frontmatter.element.hidden = true;
       this.richEl.hidden = true;
-      this.sourceEl.hidden = false;
-      this.sourceEl.value = text;
+      this.showSource(text);
       this.sourceEl.setSelectionRange(0, 0);
     }
     this.report();
@@ -423,6 +418,31 @@ export class MarkdownEditor {
       view.dispatch(view.state.tr.setNodeAttribute(pos, "checked", !node.attrs.checked));
       return true;
     }) ?? false;
+  }
+
+  /**
+   * Put `text` in a new raw markdown view, in place of the old one. Setting a
+   * textarea's value leaves WebKit's editing history as it was: typing where
+   * the last session's typing ended joins that undo step, and undoing it
+   * deletes text from before the switch. A new element starts with no history.
+   */
+  private showSource(text: string): void {
+    const focused = this.root.ownerDocument.activeElement === this.sourceEl;
+    const view = this.newSourceView();
+    view.value = text;
+    view.hidden = !this.sourceMode;
+    this.sourceEl.replaceWith(view);
+    this.sourceEl = view;
+    if (focused) view.focus();
+  }
+
+  private newSourceView(): HTMLTextAreaElement {
+    const view = this.root.ownerDocument.createElement("textarea");
+    view.className = "source";
+    view.spellcheck = false;
+    view.hidden = true;
+    view.addEventListener("input", () => this.report());
+    return view;
   }
 
   private serially<T>(operation: () => T | Promise<T>): Promise<T> {

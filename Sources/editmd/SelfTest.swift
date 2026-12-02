@@ -73,6 +73,7 @@ struct SelfTest {
         try await links(in: url.deletingLastPathComponent())
         try await remoteImages(in: url.deletingLastPathComponent())
         try await droppingFiles(in: url.deletingLastPathComponent())
+        try await sourceView(in: url.deletingLastPathComponent())
 
         // `open -a editmd FILE` should work for any text file, not just .md.
         let folder = url.deletingLastPathComponent()
@@ -596,6 +597,108 @@ struct SelfTest {
         let absolute = image.standardizedFileURL.path(percentEncoded: false).replacingOccurrences(of: " ", with: "%20")
         check(markdown.contains("![my pic](\(absolute))"), "an untitled document links an absolute path, and shows the image")
         untitled.close()
+    }
+
+    /// Switching between the rendered and source views with View › Show
+    /// Markdown Source, typing in each, while the document autosaves.
+    private mutating func sourceView(in folder: URL) async throws {
+        let scratch = folder.appending(path: "selftest-source")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let file = scratch.appending(path: "source.md")
+        try "# Title\n\nBody.\n".write(to: file, atomically: true, encoding: .utf8)
+        let document = try await NSDocumentController.shared.openDocument(withContentsOf: file, display: false).0 as! Document
+        document.makeWindowControllers()
+        let editor = document.windowControllers.first as! EditorWindowController
+        let page = editor.bridge.webView
+        // The closures use a copy: they cannot capture a mutating self.
+        let t = self
+        let onDisk = { try String(contentsOf: file, encoding: .utf8) }
+        let inSource = { try await t.js(page, "return editmd.isSourceMode()") as? Bool == true }
+        try await t.until("editor rendered") { try await t.js(page, "return !!document.querySelector('.ProseMirror h1')") as? Bool == true }
+
+        // Which of the page's parts can be seen, top to bottom.
+        let visible = {
+            try await t.js(page, """
+                return [...document.getElementById('editor').children]
+                    .filter((e) => getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().height > 0)
+                    .map((e) => e.className.split(' ')[0]).join(',')
+                """) as? String ?? ""
+        }
+        let source = { try await t.js(page, "return document.querySelector('textarea.source').value") as? String ?? "" }
+        let rendered = { try await t.js(page, "return document.querySelector('.ProseMirror').textContent") as? String ?? "" }
+        let toggle = { (on: Bool) in
+            editor.toggleSourceMode(nil)
+            try await t.until(on ? "source view" : "rendered view") { try await inSource() == on }
+        }
+        let typeInSource = { (text: String) in
+            try await t.js(page, """
+                const ta = document.querySelector('textarea.source');
+                ta.focus();
+                ta.setSelectionRange(ta.value.length, ta.value.length);
+                document.execCommand('insertText', false, \(String(reflecting: text)));
+                return true
+                """)
+        }
+
+        check(try await visible() == "rich", "the rendered view shows alone (\(try await visible()))")
+
+        try await type("Rich ", intoFirst: "h1", page)
+        try await toggle(true)
+        check(try await source() == "# Rich Title\n\nBody.\n", "an edit in the rendered view shows in the source view")
+        check(try await visible() == "source", "the source view replaces the rendered one (\(try await visible()))")
+        check(document.isDocumentEdited, "and is still unsaved")
+
+        try await typeInSource("\nSource edit.\n")
+        try await toggle(false)
+        check(try await rendered().contains("Source edit."), "an edit in the source view shows in the rendered view")
+        check(try await visible() == "rich", "the source view is gone after switching back (\(try await visible()))")
+        let below = try await js(page, "const r = document.querySelector('.rich').getBoundingClientRect(); return document.elementFromPoint(r.left + 10, r.bottom + 40)?.tagName ?? ''") as? String
+        check(below != "TEXTAREA", "clicking below the rendered document can't type into a stale source view")
+        try? await until("both edits saved") { try onDisk() == "# Rich Title\n\nBody.\n\nSource edit.\n" }
+        check(try onDisk() == "# Rich Title\n\nBody.\n\nSource edit.\n", "edits from both views are autosaved")
+
+        // Back and forth, typing each time, without waiting for autosave.
+        for round in 1...3 {
+            try await type("R\(round) ", intoFirst: "h1", page)
+            try await toggle(true)
+            try await typeInSource("\nS\(round).\n")
+            try await toggle(false)
+        }
+        let rounds = "# R3 R2 R1 Rich Title\n\nBody.\n\nSource edit.\n\nS1.\n\nS2.\n\nS3.\n"
+        try? await until("rounds saved") { try onDisk() == rounds }
+        check(try onDisk() == rounds, "edits survive repeated switching (\(try onDisk().debugDescription))")
+
+        // Undo in the source view takes back typing done there, not what came
+        // before it. Before each view had its own text area, typing at the end
+        // joined the last source view's undo step, and undo deleted S3 too.
+        try await toggle(true)
+        // AppKit groups undo by event, and the harness sends none.
+        try await Task.sleep(for: .milliseconds(100))
+        try await typeInSource("\nUndone.\n")
+        try await Task.sleep(for: .milliseconds(100))
+        editor.undoEdit(nil)
+        try? await until("source undo") { try await !source().contains("Undone.") }
+        check(try await source() == rounds, "undo in the source view takes back its own typing (\(try await source().debugDescription))")
+        // Nothing to wait for if it works: give a wrong undo time to show.
+        editor.undoEdit(nil)
+        try await Task.sleep(for: .milliseconds(300))
+        check(try await source() == rounds, "and no further, into text from before the switch (\(try await source().debugDescription))")
+        try await toggle(false)
+
+        // Switching while a save is in flight, and several times in a row.
+        try await type("Saving ", intoFirst: "h1", page)
+        async let saving: Void = Self.save(document, to: file)
+        for _ in 1...3 { editor.toggleSourceMode(nil) }
+        try await saving
+        try await until("odd switches land in source") { try await inSource() }
+        try await typeInSource("\nAfter.\n")
+        try await toggle(false)
+        let last = "# Saving R3 R2 R1 Rich Title\n\nBody.\n\nSource edit.\n\nS1.\n\nS2.\n\nS3.\n\nAfter.\n"
+        try? await until("last saved") { try onDisk() == last && !document.isDocumentEdited }
+        check(try onDisk() == last, "edits survive switching during a save (\(try onDisk().debugDescription))")
+        check(try await visible() == "rich", "and the rendered view shows alone (\(try await visible()))")
+        document.close()
     }
 
     private func type(_ text: String, intoFirst selector: String, _ page: WKWebView) async throws {

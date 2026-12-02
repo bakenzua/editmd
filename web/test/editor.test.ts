@@ -171,6 +171,67 @@ describe("source mode", () => {
     expect(ed.isDirty()).toBe(true);
   });
 
+  test("replaces the rendered view, and is gone after switching back", async () => {
+    const style = document.createElement("style");
+    style.textContent = await Bun.file(new URL("../src/style.css", import.meta.url)).text();
+    document.head.append(style);
+    try {
+      const { ed, root } = await make(sample);
+      const shown = () =>
+        [...root.children].filter((e) => getComputedStyle(e).display !== "none").map((e) => e.className.split(" ")[0]);
+      expect(shown()).toEqual(["frontmatter", "rich"]);
+      for (let i = 0; i < 3; i++) {
+        await ed.toggleSource();
+        expect(shown()).toEqual(["source"]);
+        await ed.toggleSource();
+        expect(shown()).toEqual(["frontmatter", "rich"]);
+      }
+    } finally {
+      style.remove();
+    }
+  });
+
+  test("edits in either view survive repeated switching", async () => {
+    const { ed, root, type } = await make("# Title\n\nBody.\n");
+    const source = () => root.querySelector("textarea") as HTMLTextAreaElement;
+    let expected = "# Title\n\nBody.\n";
+    for (let round = 1; round <= 3; round++) {
+      type(`R${round} `, 1);
+      expected = expected.replace("# ", `# R${round} `);
+      await ed.toggleSource();
+      expect(source().value).toBe(expected);
+      source().value += `\nS${round}.\n`;
+      source().dispatchEvent(new Event("input"));
+      expected += `\nS${round}.\n`;
+      await ed.toggleSource();
+      expect(ed.isDirty()).toBe(true);
+      expect(await ed.getMarkdown()).toBe(expected);
+    }
+    await ed.markSaved(expected);
+    expect(ed.isDirty()).toBe(false);
+  });
+
+  test("each switch to it starts a new text area, so no undo history carries over", async () => {
+    const { ed, root } = await make("# Title\n");
+    await ed.toggleSource();
+    const first = root.querySelector("textarea");
+    await ed.toggleSource();
+    await ed.toggleSource();
+    const second = root.querySelector("textarea");
+    expect(second).not.toBe(first);
+    expect(root.querySelectorAll("textarea").length).toBe(1);
+    expect(root.ownerDocument.activeElement).toBe(second);
+    second!.value = "# Title!\n";
+    second!.dispatchEvent(new Event("input"));
+    expect(ed.isDirty()).toBe(true);
+    await ed.load("# Reverted\n");
+    const third = root.querySelector("textarea")!;
+    expect(third).not.toBe(second);
+    expect(third.hidden).toBe(false);
+    expect(third.value).toBe("# Reverted\n");
+    expect(ed.isDirty()).toBe(false);
+  });
+
   test("toggling without edits stays clean", async () => {
     const { ed } = await make(sample);
     await ed.toggleSource();
